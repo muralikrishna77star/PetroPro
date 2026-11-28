@@ -20,7 +20,6 @@ jobs:
   deploy:
     if: github.event.inputs.confirm == 'deploy' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
-    environment: production
     env:
       FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
       FLY_APP: petropro-api
