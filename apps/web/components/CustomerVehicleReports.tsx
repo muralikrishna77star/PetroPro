@@ -66,7 +66,7 @@ export function CustomerVehicleReports({ token, from, to, mode, customerCode, in
     if (statement) {
       rows.push(["Date", "Bill", "Order", "Vehicle", "Item", "Quantity", "Rate", "Amount"]);
       for (const g of groups) {
-        for (const l of g.lines) rows.push([l.bill_date, l.bill_no, l.order_no, l.vehicle_no, l.item_name, l.qty, l.rate, l.amount]);
+        for (const l of g.lines) rows.push([l.bill_date, l.bill_number ?? l.bill_no, l.order_no, l.vehicle_no, l.item_name, l.qty, l.rate, l.amount]);
         if (applied?.groupByVehicle) rows.push(["Vehicle subtotal", "", "", g.vehicle, "", "", "", g.lines.reduce((s, l) => s + l.amount, 0)]);
       }
       rows.push(["Sales total", statement.total_amount], ["Service charge", statement.service_charge_amount]);
@@ -74,7 +74,7 @@ export function CustomerVehicleReports({ token, from, to, mode, customerCode, in
       rows.push(["Net amount", statement.net_amount]);
     } else if (mileage) {
       rows.push(["Bill Date", "Bill No", "Ref No", "Vehicle", "Item", "Quantity", "Previous km", "KMR", "Mileage (km/unit)", "Rate", "Amount"]);
-      mileage.rows.forEach(m => rows.push([m.bill_date, m.bill_no, m.order_no, m.vehicle_no, m.item_name, m.qty, m.odometer_prev, m.odometer_curr, m.mileage, m.rate, m.amount]));
+      mileage.rows.forEach(m => rows.push([m.bill_date, m.bill_number ?? m.bill_no, m.order_no, m.vehicle_no, m.item_name, m.qty, m.odometer_prev, m.odometer_curr, m.mileage, m.rate, m.amount]));
       rows.push(["No. of Bills", mileage.bill_count], ["Total Qty", mileage.total_qty], ["Grand Total", mileage.total_amount]);
       if (mileage.service_charge_percent > 0) rows.push([`Service Charge (${mileage.service_charge_percent}%)`, mileage.service_charge_amount]);
       rows.push(["Round up", mileage.round_off], ["Net Amount", mileage.net_amount], [mileage.amount_in_words]);
@@ -108,9 +108,9 @@ export function CustomerVehicleReports({ token, from, to, mode, customerCode, in
         <thead><tr>{headers.map(h => <th className="whitespace-nowrap border-b border-border p-2" scope="col" key={h}>{h}</th>)}</tr></thead>
         <tbody>{statement ? groups.map((g, index) => <Fragment key={index}>
           {applied.groupByVehicle && <tr className="bg-bg-elevated font-semibold"><th colSpan={8} scope="rowgroup" className="p-2">{g.vehicle}</th></tr>}
-          {g.lines.map((l, i) => <tr key={i}>{[l.bill_date, l.bill_no, l.order_no || "—", l.vehicle_no || "—", l.item_name, l.qty.toFixed(3), money(l.rate), money(l.amount)].map((v, j) => <td className="whitespace-nowrap border-b border-border p-2" key={j}>{v}</td>)}</tr>)}
+          {g.lines.map((l, i) => <tr key={i}>{[l.bill_date, l.bill_number ?? l.bill_no, l.order_no || "—", l.vehicle_no || "—", l.item_name, l.qty.toFixed(3), money(l.rate), money(l.amount)].map((v, j) => <td className="whitespace-nowrap border-b border-border p-2" key={j}>{v}</td>)}</tr>)}
           {applied.groupByVehicle && <tr className="font-semibold"><td colSpan={7} className="p-2">Vehicle subtotal — {g.vehicle}</td><td className="p-2">{money(g.lines.reduce((s, l) => s + l.amount, 0))}</td></tr>}
-        </Fragment>) : mileage?.rows.map(m => <tr key={m.id}>{[m.bill_date, m.bill_no, m.order_no || "—", m.vehicle_no || "—", m.item_name, m.qty.toFixed(3), m.odometer_prev ?? "—", m.odometer_curr ?? "—", m.mileage === null ? "—" : m.mileage.toFixed(2), money(m.rate), money(m.amount)].map((v, j) => <td className="whitespace-nowrap border-b border-border p-2" key={j}>{v}</td>)}</tr>)}</tbody>
+        </Fragment>) : mileage?.rows.map(m => <tr key={m.id}>{[m.bill_date, m.bill_number ?? m.bill_no, m.order_no || "—", m.vehicle_no || "—", m.item_name, m.qty.toFixed(3), m.odometer_prev ?? "—", m.odometer_curr ?? "—", m.mileage === null ? "—" : m.mileage.toFixed(2), money(m.rate), money(m.amount)].map((v, j) => <td className="whitespace-nowrap border-b border-border p-2" key={j}>{v}</td>)}</tr>)}</tbody>
       </table></div>}
       {((statement && !statement.lines.length) || (mileage && !mileage.rows.length)) && <p className="py-5 text-center text-sm text-fg-muted">No records for this period and vehicle.</p>}
       {statement && <>

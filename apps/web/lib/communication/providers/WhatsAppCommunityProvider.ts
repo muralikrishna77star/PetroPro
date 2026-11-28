@@ -30,7 +30,7 @@ export class WhatsAppCommunityProvider implements ICommunicationProvider {
     const message = renderMessageTemplate(ctx.messageTemplate, {
       customerName: request.customerName || "Customer",
       tenantName: ctx.tenantName,
-      billNo: request.billNo,
+      billNo: request.shownBillNo ?? request.billNo,
       amount: request.amount.toFixed(2),
     });
     const url = `https://wa.me/${number}?text=${encodeURIComponent(message)}`;

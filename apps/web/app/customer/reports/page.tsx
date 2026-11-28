@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { customerApi, ApiError, type CustomerReport } from "@/lib/api";
 import { useRequireCustomerSession } from "@/lib/useCustomerSession";
+import { toAfterFrom } from "@/lib/dateRange";
 import { clearCustomerSession } from "@/lib/customerAuth";
 import { CustomerVehicleReports } from "@/components/CustomerVehicleReports";
 import { Card } from "@/components/Card";
@@ -61,7 +62,7 @@ export default function CustomerReportsPage() {
       ["PetroPro", report.customer.name, report.from, report.to],
       ...(tab === "purchases" ? [
         ["Date", "Bill", "Vehicle", "Payment type", "Amount"],
-        ...report.purchases.map(p => [p.bill_date, p.bill_no, p.vehicle_no, p.payment_type, p.grand_total]),
+        ...report.purchases.map(p => [p.bill_date, p.bill_number ?? p.bill_no, p.vehicle_no, p.payment_type, p.grand_total]),
       ] : [
         ["Date", "Reference", "Description", "Debit", "Credit", "Balance"],
         ...report.ledger.map(e => [e.date, e.ref, e.description, e.debit, e.credit, e.balance]),
@@ -86,7 +87,7 @@ export default function CustomerReportsPage() {
       </header>
       <Card color="violet" className="print:hidden">
         <form onSubmit={e => { e.preventDefault(); void load(); }} className="flex flex-wrap items-end gap-3">
-          <label className="text-sm">From<Input type="date" value={from} onChange={e => setFrom(e.target.value)} required disabled={loading} /></label>
+          <label className="text-sm">From<Input type="date" value={from} onChange={e => { const picked = e.target.value; setFrom(picked); setTo(current => toAfterFrom(picked, current)); }} required disabled={loading} /></label>
           <label className="text-sm">To<Input type="date" value={to} onChange={e => setTo(e.target.value)} required disabled={loading} /></label>
           <Button type="submit" disabled={loading}>{loading ? "Loading…" : "View report"}</Button>
         </form>
@@ -112,7 +113,7 @@ export default function CustomerReportsPage() {
           <h2 className="mb-3 text-lg font-semibold">{tab === "purchases" ? "Purchase history" : "Account ledger"}</h2>
           <div className="overflow-x-auto"><table className="w-full text-left text-sm">
             <thead><tr className="border-b border-border">{(tab === "purchases" ? ["Date", "Bill", "Vehicle", "Payment", "Amount"] : ["Date", "Description", "Debit", "Credit", "Balance"]).map(h => <th key={h} scope="col" className="whitespace-nowrap p-2">{h}</th>)}</tr></thead>
-            <tbody>{tab === "purchases" ? report.purchases.map(p => <tr key={p.bill_no} className="border-b border-border"><td className="p-2 whitespace-nowrap">{p.bill_date.slice(0, 10)}</td><td className="p-2">#{p.bill_no}</td><td className="p-2">{p.vehicle_no || "—"}</td><td className="p-2">{p.payment_type}</td><td className="p-2 whitespace-nowrap">{money(p.grand_total)}</td></tr>) : report.ledger.map((e, i) => <tr key={i} className="border-b border-border"><td className="p-2 whitespace-nowrap">{e.date.slice(0, 10)}</td><td className="p-2">{e.description}</td><td className="p-2 whitespace-nowrap">{money(e.debit)}</td><td className="p-2 whitespace-nowrap">{money(e.credit)}</td><td className="p-2 whitespace-nowrap">{money(e.balance)}</td></tr>)}</tbody>
+            <tbody>{tab === "purchases" ? report.purchases.map(p => <tr key={p.bill_no} className="border-b border-border"><td className="p-2 whitespace-nowrap">{p.bill_date.slice(0, 10)}</td><td className="p-2">#{p.bill_number ?? p.bill_no}</td><td className="p-2">{p.vehicle_no || "—"}</td><td className="p-2">{p.payment_type}</td><td className="p-2 whitespace-nowrap">{money(p.grand_total)}</td></tr>) : report.ledger.map((e, i) => <tr key={i} className="border-b border-border"><td className="p-2 whitespace-nowrap">{e.date.slice(0, 10)}</td><td className="p-2">{e.description}</td><td className="p-2 whitespace-nowrap">{money(e.debit)}</td><td className="p-2 whitespace-nowrap">{money(e.credit)}</td><td className="p-2 whitespace-nowrap">{money(e.balance)}</td></tr>)}</tbody>
           </table></div>
           {tab === "purchases" && !report.purchases.length && <p className="py-6 text-center text-sm text-fg-muted">No purchases in this period.</p>}
           {tab === "ledger" && <p className="mt-3 text-xs text-fg-muted">Credit bills and receipts only. Cash and digital purchases appear in Purchase history.</p>}

@@ -42,6 +42,18 @@ export default async function billRoutes(fastify: FastifyInstance) {
     },
   );
 
+  // Looking a bill up by the number printed on it (not the internal id): every bill with that
+  // number, newest first, since Cash and Credit bills — and each financial year — count separately.
+  fastify.get<{ Querystring: { number?: string } }>(
+    "/bills/find",
+    { preHandler: fastify.authenticate },
+    async (request, reply) => {
+      const number = Number(request.query.number);
+      if (!Number.isInteger(number) || number <= 0) return reply.code(400).send({ error: "Enter a bill number" });
+      return billsRepo.findByNumber(number);
+    },
+  );
+
   fastify.get<{ Params: { billNo: string } }>(
     "/bills/:billNo",
     { preHandler: fastify.authenticate },

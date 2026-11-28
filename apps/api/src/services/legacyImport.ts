@@ -3,6 +3,7 @@ import { db } from "../db/client.js";
 import { parseDbf, type DbfRow } from "../dbf/reader.js";
 import { businessDateRepo } from "../repositories/businessDate.js";
 import { vehiclesRepo, vehicleKey } from "../repositories/vehicles.js";
+import { finYearOf } from "../repositories/billNumbers.js";
 import { auditLogsRepo } from "../repositories/auditLogs.js";
 import { createBackup } from "./backup.js";
 
@@ -305,8 +306,9 @@ function analyzeSales(report: LegacyImportReport, rows: DbfRow[], fields: Set<st
     report,
     apply() {
       const insertBill = db.prepare(
-        `INSERT INTO bills (bill_date, vehicle_no, customer_code, user_id, sub_total, tax_total, grand_total, payment_type, legacy_bill_no, legacy_status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO bills (bill_date, vehicle_no, customer_code, user_id, sub_total, tax_total, grand_total, payment_type, legacy_bill_no, legacy_status,
+                            bill_number, bill_series, fin_year)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       const insertLine = db.prepare(
         `INSERT INTO bill_lines (bill_no, item_code, qty, rate, rate_pretax, amount, tax_percent, tax_amount, is_retail, service_charge)
@@ -327,6 +329,11 @@ function analyzeSales(report: LegacyImportReport, rows: DbfRow[], fields: Set<st
           bill.customer ? "credit" : "cash",
           num(bill.lines[0], "BILL_NO"),
           bill.status || null,
+          // A Petbill bill keeps its own printed number and type, so PetroPro's counters carry on
+          // from Petbill's (repositories/billNumbers.ts).
+          num(bill.lines[0], "BILL_NO"),
+          bill.status || (bill.customer ? "R" : "C"),
+          finYearOf(bill.date),
         );
         for (const line of bill.lines) {
           insertLine.run(

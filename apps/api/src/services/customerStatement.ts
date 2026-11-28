@@ -22,6 +22,8 @@ import { moneyWords } from "./money.js";
 export interface StatementLine {
   bill_date: string;
   bill_no: number;
+  /** The number printed on the bill (repositories/billNumbers.ts). */
+  bill_number: number;
   order_no: string | null;
   vehicle_no: string | null;
   item_name: string;
@@ -227,7 +229,7 @@ function wideLayout(withOpening: boolean, opening: number, from: string): Layout
     detail: (l) =>
       new Row()
         .put(0, fmtDate(l.bill_date))
-        .left(16, 10, String(l.bill_no))
+        .left(16, 10, String(l.bill_number))
         .right(29, 6, (l.order_no ?? "").slice(0, 6))
         .left(42, 13, l.vehicle_no ?? "")
         .left(58, 15, l.item_name)
@@ -349,7 +351,7 @@ function groupedLayout(withOpening: boolean, opening: number, from: string): Lay
     detail: (l) =>
       new Row()
         .put(0, fmtDate(l.bill_date, true))
-        .left(9, 7, String(l.bill_no))
+        .left(9, 7, String(l.bill_number))
         .left(17, 4, l.order_no ?? "")
         .left(22, 12, l.vehicle_no ?? "")
         .left(35, 12, l.item_name)
@@ -488,7 +490,7 @@ function loadLines(opts: CustomerStatementOptions): StatementLine[] {
     : "date(b.bill_date), b.bill_no, l.id";
   return db
     .prepare(
-      `SELECT date(b.bill_date) AS bill_date, b.bill_no, b.order_no, b.vehicle_no,
+      `SELECT date(b.bill_date) AS bill_date, b.bill_no, COALESCE(b.bill_number, b.bill_no) AS bill_number, b.order_no, b.vehicle_no,
               COALESCE(i.name, l.item_code) AS item_name, l.qty, l.rate, l.amount
        FROM bills b
        JOIN bill_lines l ON l.bill_no = b.bill_no

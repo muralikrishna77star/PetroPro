@@ -26,6 +26,7 @@ import {
   type StockRow,
 } from "@/lib/api";
 import { useRequireSession } from "@/lib/useSession";
+import { shownBillNo } from "@/lib/billNumber";
 import { Card } from "@/components/Card";
 import { MetricCard } from "@/components/ui/MetricCard";
 import { PlaceholderWidget } from "@/components/ui/PlaceholderWidget";
@@ -156,7 +157,7 @@ export default function DashboardPage() {
           <tbody>
             {lastSales.map((b) => (
               <tr key={b.bill_no} className="border-b border-border">
-                <td className="py-2 pr-4 font-mono">#{b.bill_no}</td>
+                <td className="py-2 pr-4 font-mono">#{shownBillNo(b)}</td>
                 <td className="py-2 pr-4 text-fg-muted">{b.bill_date}</td>
                 <td className="py-2 pr-4 capitalize">{b.payment_type}</td>
                 <td className="py-2 pr-4">{b.customer_code ?? b.vehicle_no ?? "—"}</td>

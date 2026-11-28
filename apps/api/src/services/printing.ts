@@ -1,4 +1,5 @@
 import type { PrintJob, PrintPayload, PrintStation, ReceiptDocument, StationWork, TerminalPrinterSettings } from "@petropro/shared-types";
+import { printedBillNo } from "../repositories/billNumbers.js";
 import { billsRepo } from "../repositories/bills.js";
 import { auditLogsRepo } from "../repositories/auditLogs.js";
 import { usersRepo } from "../repositories/users.js";
@@ -64,7 +65,9 @@ export function requestPrint(input: {
   now?: number;
 }): PrintPayload {
   const now = input.now ?? Date.now();
-  if (!billsRepo.get(input.billNo)) throw new Error(`Bill ${input.billNo} not found`);
+  const bill = billsRepo.get(input.billNo);
+  if (!bill) throw new Error(`Bill ${input.billNo} not found`);
+  const shown = printedBillNo(bill);
   const settings = printSettingsRepo.getReceipt();
   const terminal = printSettingsRepo.getTerminal(input.terminalId ?? undefined);
   const connection = input.connection ?? terminal.connection;
@@ -93,15 +96,15 @@ export function requestPrint(input: {
       if (busy && sqliteAge(original.updated_at, now) < PENDING_ORIGINAL_MS) {
         throw new PrintRefused(
           original.status === "queued"
-            ? `Bill ${input.billNo} is waiting to print at ${stationName(original.station_id)}.`
-            : `Bill ${input.billNo} is printing right now. Wait a moment and check the printer.`,
+            ? `Bill ${shown} is waiting to print at ${stationName(original.station_id)}.`
+            : `Bill ${shown} is printing right now. Wait a moment and check the printer.`,
         );
       }
       job = printJobsRepo.claim(original.id, input.terminalId, connection, stationId);
     } else {
       const last = printJobsRepo.latestDuplicate(input.billNo);
       if (last && sqliteAge(last.created_at, now) < REPRINT_GUARD_MS) {
-        throw new PrintRefused(`Bill ${input.billNo} was reprinted a moment ago. Check the printer before printing again.`);
+        throw new PrintRefused(`Bill ${shown} was reprinted a moment ago. Check the printer before printing again.`);
       }
       job = printJobsRepo.create({
         bill_no: input.billNo,

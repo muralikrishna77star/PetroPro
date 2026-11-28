@@ -1,4 +1,5 @@
 import { db } from "../db/client.js";
+import { billNumbersRepo, finYearOf, seriesFor } from "./billNumbers.js";
 
 export interface Bill {
   bill_no: number;
@@ -22,6 +23,13 @@ export interface Bill {
   legacy_bill_no: number | null;
   /** Petbill's bill type, C, R or K. Each has its own number counter, so the number alone repeats. */
   legacy_status: string | null;
+  /** The number printed on the bill (repositories/billNumbers.ts): per financial year and series,
+   *  so it can repeat across series and years. bill_no is the internal id. */
+  bill_number: number | null;
+  /** C cash (and UPI/card), R credit, S single series, K Petbill kerosene, P PetroPro's numbering
+   *  from before printed numbers. */
+  bill_series: string | null;
+  fin_year: string | null;
 }
 
 export interface BillLine {
@@ -76,6 +84,14 @@ export const billsRepo = {
     return db.prepare("SELECT * FROM bills WHERE bill_no = ?").get(billNo) as Bill | undefined;
   },
 
+  /** Bills printed with this number, newest first: a number repeats across series (Cash/Credit)
+   *  and financial years, so the Billing screen's lookup lets the cashier pick. */
+  findByNumber(number: number, limit = 10): Bill[] {
+    return db
+      .prepare("SELECT * FROM bills WHERE bill_number = ? ORDER BY fin_year DESC, bill_date DESC LIMIT ?")
+      .all(number, limit) as unknown as Bill[];
+  },
+
   getLines(billNo: number): BillLine[] {
     return db.prepare("SELECT * FROM bill_lines WHERE bill_no = ? ORDER BY id").all(billNo) as unknown as BillLine[];
   },
@@ -97,11 +113,14 @@ export const billsRepo = {
 
     db.exec("BEGIN");
     try {
+      const finYear = finYearOf(input.bill_date ?? new Date().toISOString());
+      const series = seriesFor(billNumbersRepo.getMode(), input.payment_type);
+      const billNumber = billNumbersRepo.take(finYear, series);
       const billResult = input.bill_date
         ? db
             .prepare(
-              `INSERT INTO bills (vehicle_no, customer_code, user_id, sub_total, tax_total, grand_total, payment_type, order_no, pump_code, bill_date, client_ref, entered_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+              `INSERT INTO bills (vehicle_no, customer_code, user_id, sub_total, tax_total, grand_total, payment_type, order_no, pump_code, bill_date, client_ref, entered_at, bill_number, bill_series, fin_year)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, ?, ?)`,
             )
             .run(
               input.vehicle_no ?? null,
@@ -115,11 +134,14 @@ export const billsRepo = {
               input.pump_code ?? null,
               input.bill_date,
               input.client_ref ?? null,
+              billNumber,
+              series,
+              finYear,
             )
         : db
             .prepare(
-              `INSERT INTO bills (vehicle_no, customer_code, user_id, sub_total, tax_total, grand_total, payment_type, order_no, pump_code, client_ref, entered_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+              `INSERT INTO bills (vehicle_no, customer_code, user_id, sub_total, tax_total, grand_total, payment_type, order_no, pump_code, client_ref, entered_at, bill_number, bill_series, fin_year)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, ?, ?)`,
             )
             .run(
               input.vehicle_no ?? null,
@@ -132,6 +154,9 @@ export const billsRepo = {
               input.order_no ?? null,
               input.pump_code ?? null,
               input.client_ref ?? null,
+              billNumber,
+              series,
+              finYear,
             );
       const billNo = Number(billResult.lastInsertRowid);
       if (input.local_time) db.prepare("UPDATE bills SET local_time = ? WHERE bill_no = ?").run(input.local_time, billNo);

@@ -16,6 +16,7 @@ import {
 import { useRequireSession } from "@/lib/useSession";
 import { Card } from "@/components/Card";
 import { Combobox } from "@/components/ui/Combobox";
+import type { BillNumbering } from "@petropro/shared-types";
 
 export default function SettingsPage() {
   const session = useRequireSession(["super_admin", "owner"]);
@@ -31,6 +32,7 @@ export default function SettingsPage() {
               token={session.token}
               editable={session.role === "super_admin" || session.role === "owner"}
             />
+            <BillNumberingSection token={session.token} />
             <CommunicationSection
               token={session.token}
               editable={session.role === "super_admin" || session.role === "owner"}
@@ -804,6 +806,95 @@ function GoLiveResetSection({ token }: { token: string }) {
       </div>
       {error && <p className="mt-2 text-sm text-error">{error}</p>}
       {message && <p className="mt-2 text-sm text-success">{message}</p>}
+    </Card>
+  );
+}
+
+/** Printed bill numbers: separate Cash and Credit series (as Petbill numbered them) or one series
+ *  for every bill. Either way each series starts again at 1 every 1 April. Owners and Super Admins
+ *  only (this page is theirs). */
+function BillNumberingSection({ token }: { token: string }) {
+  const [numbering, setNumbering] = useState<BillNumbering | null>(null);
+  const [mode, setMode] = useState<BillNumbering["mode"]>("by_type");
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api
+      .getBillNumbering(token)
+      .then((n) => {
+        setNumbering(n);
+        setMode(n.mode);
+      })
+      .catch(() => undefined);
+  }, [token]);
+
+  async function save() {
+    setSaving(true);
+    setMessage(null);
+    setError(null);
+    try {
+      const saved = await api.setBillNumbering(token, mode);
+      setNumbering(saved);
+      setMode(saved.mode);
+      setMessage("Saved. New bills use this numbering.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't save");
+    }
+    setSaving(false);
+  }
+
+  return (
+    <Card color="teal">
+      <h2 className="mb-1 text-lg font-semibold">Bill Numbering</h2>
+      <p className="mb-4 text-sm text-fg-muted">
+        The number printed on each bill. It starts again at 1 every 1 April, and continues from Petbill&apos;s numbers
+        for bills imported from it.
+      </p>
+      <div className="flex flex-col gap-2 text-sm">
+        <label className="flex items-start gap-2">
+          <input type="radio" name="bill-numbering" className="mt-0.5" checked={mode === "by_type"} onChange={() => setMode("by_type")} />
+          <span>
+            Separate numbers for Cash and Credit bills
+            <span className="block text-xs text-fg-muted">
+              As in Petbill: Credit bills have their own series; Cash, UPI and Card bills share the other. A Cash bill and
+              a Credit bill can then have the same number.
+            </span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2">
+          <input type="radio" name="bill-numbering" className="mt-0.5" checked={mode === "single"} onChange={() => setMode("single")} />
+          <span>
+            One sequence for all bills
+            <span className="block text-xs text-fg-muted">Every bill gets the next number, whatever its type.</span>
+          </span>
+        </label>
+      </div>
+      {numbering && (
+        <p className="mt-3 text-sm">
+          Financial year {numbering.fin_year}:{" "}
+          {numbering.mode === "by_type" ? (
+            <>
+              next Cash bill <b>{numbering.next.C}</b>, next Credit bill <b>{numbering.next.R}</b>
+            </>
+          ) : (
+            <>
+              next bill <b>{numbering.next.S}</b>
+            </>
+          )}
+          .
+        </p>
+      )}
+      {error && <p className="mt-2 text-sm text-error">{error}</p>}
+      {message && <p className="mt-2 text-sm text-success">{message}</p>}
+      <button
+        onClick={save}
+        disabled={saving || !numbering || mode === numbering.mode}
+        className="mt-4 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+      >
+        {saving ? "Saving..." : "Save"}
+      </button>
     </Card>
   );
 }

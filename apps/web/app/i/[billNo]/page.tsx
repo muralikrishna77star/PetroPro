@@ -137,7 +137,7 @@ export default function PublicInvoicePage() {
 
             <div className="flex flex-wrap items-center justify-between gap-1 text-sm">
               <span>
-                Invoice <span className="font-mono font-medium">#{invoice.bill.bill_no}</span>
+                Invoice <span className="font-mono font-medium">#{invoice.bill.bill_number ?? invoice.bill.bill_no}</span>
               </span>
               <span className="text-fg-muted">{invoice.bill.bill_date}</span>
             </div>

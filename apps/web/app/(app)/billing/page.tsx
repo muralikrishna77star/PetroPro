@@ -16,6 +16,7 @@ import {
   type Vehicle,
 } from "@/lib/api";
 import { vehicleKey } from "@/lib/vehicles";
+import { billSeriesName, shownBillNo } from "@/lib/billNumber";
 import { useRequireSession } from "@/lib/useSession";
 import { BillPrintActions } from "@/components/BillPrintActions";
 import { Card } from "@/components/Card";
@@ -92,6 +93,8 @@ export default function BillingPage() {
   const [lookupBillNo, setLookupBillNo] = useState("");
   const [lookupResult, setLookupResult] = useState<SettleResponse | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
+  // When the number typed is printed on more than one bill (Cash and Credit, or another year).
+  const [lookupMatches, setLookupMatches] = useState<Bill[]>([]);
   const [cancelling, setCancelling] = useState(false);
 
   const [recentBills, setRecentBills] = useState<Bill[]>([]);
@@ -547,25 +550,37 @@ export default function BillingPage() {
     setDrafts(listDrafts());
   }
 
+  // Loads one bill by its internal id, plus its customer for SendInvoiceButton (WhatsApp Invoice
+  // Module), which needs the phone/name the bill doesn't carry. No customer resolves at once (null);
+  // a real customer_code resolves once the fetch completes.
+  async function loadLookup(billNo: number) {
+    if (!session) return;
+    setLookupMatches([]);
+    setLookupCustomer(undefined);
+    const result = await api.getBill(session.token, billNo);
+    setLookupResult(result);
+    if (result.bill.customer_code) {
+      api
+        .getCustomer(session.token, result.bill.customer_code)
+        .then(setLookupCustomer)
+        .catch(() => setLookupCustomer(null));
+    } else {
+      setLookupCustomer(null);
+    }
+  }
+
+  // Looks a bill up by the number printed on it. Cash and Credit bills (and each financial year)
+  // are numbered separately, so a number can lead to more than one bill — then the cashier picks.
   async function handleLookup() {
     if (!session || !lookupBillNo) return;
     setLookupError(null);
     setLookupResult(null);
-    setLookupCustomer(undefined);
+    setLookupMatches([]);
     try {
-      const result = await api.getBill(session.token, Number(lookupBillNo));
-      setLookupResult(result);
-      // For SendInvoiceButton (WhatsApp Invoice Module) to auto-fill the customer's number —
-      // the bill only carries customer_code, not phone/name. No customer on the bill resolves
-      // immediately (null); a real customer_code resolves once the fetch below completes.
-      if (result.bill.customer_code) {
-        api
-          .getCustomer(session.token, result.bill.customer_code)
-          .then(setLookupCustomer)
-          .catch(() => setLookupCustomer(null));
-      } else {
-        setLookupCustomer(null);
-      }
+      const matches = await api.findBillsByNumber(session.token, Number(lookupBillNo));
+      if (matches.length === 0) setLookupError(`No bill numbered ${lookupBillNo}`);
+      else if (matches.length === 1) await loadLookup(matches[0].bill_no);
+      else setLookupMatches(matches);
     } catch (err) {
       setLookupError(err instanceof ApiError ? err.message : "Bill not found");
     }
@@ -576,7 +591,7 @@ export default function BillingPage() {
     setCancelling(true);
     try {
       await api.cancelBill(session.token, lookupResult.bill.bill_no);
-      await handleLookup();
+      await loadLookup(lookupResult.bill.bill_no);
       refreshRecentBills();
     } catch (err) {
       setLookupError(err instanceof ApiError ? err.message : "Cancel failed");
@@ -1081,7 +1096,7 @@ export default function BillingPage() {
         {invoice && (
           <div className="rounded-2xl border border-success/40 bg-success/10 p-4 text-sm  ">
             <h2 className="mb-2 font-medium text-success ">
-              Invoice #{invoice.bill.bill_no}
+              {billSeriesName(invoice.bill.bill_series) ?? ""} Invoice #{shownBillNo(invoice.bill)}
             </h2>
             <p className="font-semibold">Grand total: ₹{invoice.bill.grand_total.toFixed(2)}</p>
             <p className="mt-1 italic">{invoice.amountInWords}</p>
@@ -1090,6 +1105,7 @@ export default function BillingPage() {
               key={invoice.bill.bill_no}
               token={session.token}
               billNo={invoice.bill.bill_no}
+              shownBillNo={shownBillNo(invoice.bill)}
               amount={invoice.bill.grand_total}
               tenantName={tenant?.name ?? "PetroPro"}
               customerCode={invoiceCustomer?.code}
@@ -1116,6 +1132,21 @@ export default function BillingPage() {
           </div>
 
           {lookupError && <p className="mb-3 text-sm text-error">{lookupError}</p>}
+          {lookupMatches.length > 1 && (
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-fg-muted">More than one bill has that number:</span>
+              {lookupMatches.map((b) => (
+                <button
+                  key={b.bill_no}
+                  onClick={() => void loadLookup(b.bill_no).catch(() => setLookupError("Bill not found"))}
+                  className="rounded-lg border border-border px-3 py-1 hover:bg-card-hover"
+                >
+                  {billSeriesName(b.bill_series) ?? "Bill"} #{shownBillNo(b)} · {b.bill_date.slice(0, 10)} · ₹
+                  {b.grand_total.toFixed(2)}
+                </button>
+              ))}
+            </div>
+          )}
 
           {lookupResult && (
             <div className="rounded-2xl border border-border p-4 text-sm ">
@@ -1127,6 +1158,10 @@ export default function BillingPage() {
                     (by {lookupResult.bill.cancelled_by} at {lookupResult.bill.cancelled_at})
                   </span>
                 )}
+              </p>
+              <p>
+                {billSeriesName(lookupResult.bill.bill_series) ?? "Bill"} #{shownBillNo(lookupResult.bill)} ·{" "}
+                {lookupResult.bill.bill_date.slice(0, 16)}
               </p>
               {lookupResult.bill.order_no && <p>Order No: {lookupResult.bill.order_no}</p>}
               <p>Grand total: ₹{lookupResult.bill.grand_total.toFixed(2)}</p>
@@ -1144,6 +1179,7 @@ export default function BillingPage() {
                     key={lookupResult.bill.bill_no}
                     token={session.token}
                     billNo={lookupResult.bill.bill_no}
+                    shownBillNo={shownBillNo(lookupResult.bill)}
                     amount={lookupResult.bill.grand_total}
                     tenantName={tenant?.name ?? "PetroPro"}
                     customerCode={lookupCustomer?.code}
@@ -1257,7 +1293,7 @@ function LastCompletedTable({ bills }: { bills: Bill[] }) {
         <tbody>
           {bills.map((b) => (
             <tr key={b.bill_no} className="border-b border-border">
-              <td className="py-2 pr-4 font-mono">#{b.bill_no}</td>
+              <td className="py-2 pr-4 font-mono">#{shownBillNo(b)}</td>
               <td className="py-2 pr-4 text-fg-muted">{b.bill_date.slice(11, 16)}</td>
               <td className="py-2 pr-4 capitalize">{b.payment_type}</td>
               <td className="py-2 pr-4">₹{b.grand_total.toFixed(2)}</td>
@@ -1291,7 +1327,7 @@ function RecentBillsTable({ bills }: { bills: Bill[] }) {
         <tbody>
           {bills.map((b) => (
             <tr key={b.bill_no} className="border-b border-border">
-              <td className="py-2 pr-4 font-mono">#{b.bill_no}</td>
+              <td className="py-2 pr-4 font-mono">#{shownBillNo(b)}</td>
               <td className="py-2 pr-4 text-fg-muted">{b.bill_date}</td>
               <td className="py-2 pr-4 capitalize">{b.payment_type}</td>
               <td className="py-2 pr-4">{billLabel(b)}</td>

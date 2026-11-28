@@ -10,6 +10,8 @@ import type { CommunicationChannel, CommunicationResult } from "@/lib/communicat
 interface SendInvoiceButtonProps {
   token: string;
   billNo: number;
+  /** The number printed on the bill, used in the message text; billNo stays the internal id. */
+  shownBillNo?: number;
   amount: number;
   tenantName: string;
   customerCode?: string | null;
@@ -30,6 +32,7 @@ const COMING_SOON_CHANNELS: { channel: CommunicationChannel; label: string }[] =
 export function SendInvoiceButton({
   token,
   billNo,
+  shownBillNo,
   amount,
   tenantName,
   customerCode,
@@ -81,6 +84,7 @@ export function SendInvoiceButton({
         channel,
         {
           billNo,
+          shownBillNo,
           customerCode: customerCode ?? null,
           customerName: customerName ?? null,
           mobileNumber: mobile || null,

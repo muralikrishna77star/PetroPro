@@ -20,7 +20,7 @@ export default async function customerReportRoutes(app: FastifyInstance) {
       const customer = customersRepo.get(request.user.sub);
       if (!customer) return reply.code(401).send({ error: "Customer account is unavailable" });
       const purchases = db.prepare(`
-        SELECT bill_no, bill_date, vehicle_no, payment_type, grand_total
+        SELECT bill_no, COALESCE(bill_number, bill_no) AS bill_number, bill_date, vehicle_no, payment_type, grand_total
         FROM bills WHERE customer_code = ? AND status != 'cancelled'
         AND date(bill_date) BETWEEN ? AND ? ORDER BY bill_date, bill_no
       `).all(customer.code, from, to);
