@@ -165,6 +165,17 @@ test("only a Super Admin or Owner can refresh", async () => {
   assert.equal((await call("POST", "/legacy-refresh/aaaa1111-0000-4000-8000-000000000000/files?filename=ITEM.DBF", desk, undefined, Buffer.from("x"))).statusCode, 403);
 });
 
+test("a Petbill business date in the future is refused", async () => {
+  const session = "dddd4444-0000-4000-8000-000000000000";
+  const files = folder();
+  files["DATESTAT.DBF"] = dbf([["DATEHLD", "D", 8]], [{ DATEHLD: "2099-01-01" }]);
+  await upload(session, files);
+  const preview = await run(session, "preview");
+  assert.equal(preview.state, "failed");
+  assert.match(preview.error, /in the future/);
+  await call("DELETE", `/legacy-refresh/${session}`);
+});
+
 test("a folder missing a month's bills previews, but won't run", async () => {
   const session = "bbbb2222-0000-4000-8000-000000000000";
   const files = folder();
@@ -188,6 +199,7 @@ test("preview changes nothing; the refresh replaces the period, updates masters 
   assert.equal(preview.state, "done", preview.error);
   assert.equal(preview.report.committed, false);
   assert.equal(preview.report.to, "2026-05-03");
+  assert.equal(preview.report.business_date, "2026-05-03", "billing date comes from DATESTAT.DBF");
   assert.equal(preview.report.removed.bills, 1);
   assert.equal(preview.report.removed.receipts, 1);
   assert.equal(preview.report.after.bills, 3);
@@ -211,7 +223,9 @@ test("preview changes nothing; the refresh replaces the period, updates masters 
   assert.equal(count("SELECT COUNT(*) AS n FROM mileage_log"), 1);
   // Stock up to the day before Petbill's business date is closed; that day stays open for billing.
   assert.equal(count("SELECT COUNT(*) AS n FROM stock_daybook WHERE sdate = '2026-05-02' AND closed = 1"), 1);
-  assert.equal(count("SELECT COUNT(*) AS n FROM stock_daybook WHERE sdate = '2026-05-03'"), 0);
+  // Petbill's still-open day comes in open: its sales so far show, and PetroPro can carry on billing.
+  assert.equal(count("SELECT COUNT(*) AS n FROM stock_daybook WHERE sdate = '2026-05-03' AND closed = 0 AND sales = 10"), 1);
+  assert.equal(done.report.open_day_stock, 1);
   assert.equal((db.prepare("SELECT running_date AS d FROM business_date").get() as { d: string }).d, "2026-05-03");
 
   // Masters: Petbill's figures win; a phone Petbill doesn't have is kept.
