@@ -7,7 +7,7 @@ export default async function dataResetRoutes(fastify: FastifyInstance) {
   // rather than relying on the UI alone to gate this, same convention as /backup/restore.
   fastify.post<{ Body: { confirm: boolean } }>(
     "/data-reset",
-    { preHandler: fastify.requireRole("super_admin") },
+    { preHandler: fastify.requireRole("super_admin", "owner") },
     async (request, reply) => {
       if (!request.body?.confirm) {
         return reply.code(400).send({ error: "confirm: true is required" });

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError, type Customer, type Vehicle, type VehicleNearMatchGroup } from "@/lib/api";
+import type { VehicleNearMatchPage } from "@petropro/shared-types";
 import { useRequireSession } from "@/lib/useSession";
 import { vehicleKey } from "@/lib/vehicles";
 import { Card } from "@/components/Card";
@@ -9,13 +10,16 @@ import { SectionLabel } from "@/components/SectionLabel";
 import { Combobox } from "@/components/ui/Combobox";
 
 const MAX_ROWS = 200;
+const PAGE_SIZE = 25;
 
 /** Maintenance → Vehicles: the vehicle master. Billing and the customer Purchase Order screen add
  *  new numbers here on their own; this is where owners get corrected and near-duplicate numbers
  *  (the same vehicle keyed in different ways) get merged, which also corrects their bills. */
 export default function VehiclesPage() {
   const session = useRequireSession(["super_admin", "owner", "operator"]);
+  // The table shows what matches the search, from the server: the master holds 100,000+ numbers.
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
+  const [total, setTotal] = useState(0);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [search, setSearch] = useState("");
   const [customerFilter, setCustomerFilter] = useState("");
@@ -31,14 +35,25 @@ export default function VehiclesPage() {
 
   const refresh = useCallback(() => {
     if (!session) return;
-    api.listVehicles(session.token).then(setVehicles).catch(() => undefined);
-  }, [session]);
+    api
+      .searchVehicles(session.token, { q: search, customerCode: customerFilter.trim().toUpperCase() || undefined, limit: MAX_ROWS })
+      .then((found) => {
+        setVehicles(found.vehicles);
+        setTotal(found.total);
+      })
+      .catch(() => undefined);
+  }, [session, search, customerFilter]);
 
   useEffect(() => {
     if (!session) return;
-    refresh();
     api.listCustomers(session.token).then(setCustomers).catch(() => undefined);
-  }, [session, refresh]);
+  }, [session]);
+
+  // A short pause after typing before asking the server.
+  useEffect(() => {
+    const timer = setTimeout(refresh, 250);
+    return () => clearTimeout(timer);
+  }, [refresh]);
 
   const customerName = useMemo(() => new Map(customers.map((c) => [c.code, c.name])), [customers]);
   const customerOptions = useMemo(
@@ -47,13 +62,6 @@ export default function VehiclesPage() {
   );
   const knownCustomer = (code: string) => customers.some((c) => c.code === code.trim().toUpperCase());
 
-  const shown = useMemo(() => {
-    const key = vehicleKey(search);
-    const filter = customerFilter.trim().toUpperCase();
-    return vehicles.filter(
-      (v) => (!key || vehicleKey(v.vehicle_no).includes(key)) && (!filter || v.customer_code === filter),
-    );
-  }, [vehicles, search, customerFilter]);
 
   async function addVehicle() {
     if (!session) return;
@@ -157,7 +165,9 @@ export default function VehiclesPage() {
             </div>
           </div>
           <p className="text-xs text-fg-muted">
-            {shown.length} of {vehicles.length} vehicles{shown.length > MAX_ROWS ? ` — showing the first ${MAX_ROWS}` : ""}
+            {total} vehicle{total === 1 ? "" : "s"}
+            {search || customerFilter ? " match" : " on file"}
+            {total > vehicles.length ? ` — showing the first ${vehicles.length}; search to narrow it down` : ""}
           </p>
           {editError && <p className="text-sm text-error">{editError}</p>}
           <table className="w-full text-left text-sm">
@@ -169,7 +179,7 @@ export default function VehiclesPage() {
               </tr>
             </thead>
             <tbody>
-              {shown.slice(0, MAX_ROWS).map((v) => (
+              {vehicles.map((v) => (
                 <tr key={v.vehicle_no} className="border-b border-border">
                   <td className="py-1.5 pr-3 font-mono">{v.vehicle_no}</td>
                   <td className="py-1.5 pr-3">
@@ -224,8 +234,10 @@ export default function VehiclesPage() {
   );
 }
 
-/** Groups of numbers that look like one vehicle. The user picks the correct number, and merging
- *  moves every bill, fuel entry, mileage entry and order from the others onto it. */
+/** Groups of numbers that look like one vehicle, busiest first. "Same number" groups are one plate
+ *  keyed with different spacing and can all be merged at once; "one character apart" pairs need a
+ *  look each, since many are two real vehicles (a fleet's sequential plates). Merging moves every
+ *  bill, fuel entry, mileage entry and order from the other numbers onto the one kept. */
 function NearMatchesCard({
   token,
   customerName,
@@ -235,7 +247,9 @@ function NearMatchesCard({
   customerName: Map<string, string>;
   onMerged: () => void;
 }) {
-  const [groups, setGroups] = useState<VehicleNearMatchGroup[] | null>(null);
+  const [kind, setKind] = useState<"same" | "similar">("same");
+  const [offset, setOffset] = useState(0);
+  const [page, setPage] = useState<VehicleNearMatchPage | null>(null);
   const [loading, setLoading] = useState(false);
   // The number to keep, per group (keyed by the group's first number).
   const [keep, setKeep] = useState<Record<string, string>>({});
@@ -243,15 +257,45 @@ function NearMatchesCard({
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function find() {
+  async function load(nextKind = kind, nextOffset = offset) {
     setLoading(true);
     setError(null);
     try {
-      setGroups(await api.getVehicleNearMatches(token));
+      setPage(await api.getVehicleNearMatches(token, { kind: nextKind, offset: nextOffset, limit: PAGE_SIZE }));
+      setKind(nextKind);
+      setOffset(nextOffset);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't look for near matches");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function mergeAllSame() {
+    if (!page) return;
+    if (
+      !window.confirm(
+        `Merge all ${page.total_same} same-number groups? Each plate keeps its number with the most bills, and the other spellings' bills move to it. Groups on two customers' accounts are left for you. This can't be undone.`,
+      )
+    )
+      return;
+    setBusy("all");
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await api.mergeSameVehicles(token);
+      setMessage(
+        `Merged ${result.vehicles} duplicate number(s) into ${result.groups} vehicle(s); ${result.bills} bill(s) corrected.` +
+          (result.skipped_owner_conflicts > 0
+            ? ` ${result.skipped_owner_conflicts} group(s) are on two customers' accounts and are left for you.`
+            : ""),
+      );
+      await load("same", 0);
+      onMerged();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Merge failed");
+    } finally {
+      setBusy(null);
     }
   }
 
@@ -271,7 +315,7 @@ function NearMatchesCard({
     try {
       const result = await api.mergeVehicles(token, target, others);
       setMessage(`Merged into ${result.kept}: ${result.bills} bill(s) and ${result.mileage_entries} mileage entr(ies) corrected.`);
-      await find();
+      await load();
       onMerged();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Merge failed");
@@ -285,7 +329,7 @@ function NearMatchesCard({
     setError(null);
     try {
       await api.markVehiclesDistinct(token, group.vehicles.map((v) => v.vehicle_no));
-      setGroups((prev) => prev?.filter((g) => g !== group) ?? null);
+      await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't save that");
     } finally {
@@ -293,36 +337,59 @@ function NearMatchesCard({
     }
   }
 
+  const tab = (value: "same" | "similar", label: string, count: number | undefined) => (
+    <button
+      onClick={() => void load(value, 0)}
+      disabled={loading}
+      className={`rounded-md px-3 py-1.5 text-sm font-medium ${kind === value && page ? "bg-primary text-white" : "text-fg-muted hover:bg-card-hover"}`}
+    >
+      {label}
+      {count !== undefined ? ` (${count})` : ""}
+    </button>
+  );
+
   return (
     <Card color="amber" className="flex flex-col gap-3 overflow-x-auto">
       <SectionLabel>Near-Matching Vehicle Numbers</SectionLabel>
       <p className="text-sm text-fg-muted">
-        Finds numbers that look like the same vehicle keyed in different ways — spaces or hyphens, one wrong or missing
-        character, two characters swapped, or O/0 and I/1 mixed up. Pick the correct number and merge: the bills on the
-        other numbers are corrected to it.
+        Finds numbers that look like the same vehicle keyed in different ways. <b>Same number</b>: only spaces, hyphens
+        or capitals differ — these are certainly one vehicle. <b>One character apart</b>: one wrong or missing character,
+        two swapped, or O/0 and I/1 mixed up — check each, as many are two real vehicles. Merging corrects the bills on
+        the other numbers to the one you keep. Busiest vehicles are listed first.
       </p>
-      <div>
-        <button
-          onClick={find}
-          disabled={loading}
-          className="rounded-lg border border-border px-4 py-2 text-sm font-medium disabled:opacity-50"
-        >
-          {loading ? "Looking..." : groups ? "Look again" : "Find near matches"}
-        </button>
+      <div className="flex flex-wrap items-center gap-2">
+        {!page ? (
+          <button
+            onClick={() => void load("same", 0)}
+            disabled={loading}
+            className="rounded-lg border border-border px-4 py-2 text-sm font-medium disabled:opacity-50"
+          >
+            {loading ? "Looking..." : "Find near matches"}
+          </button>
+        ) : (
+          <div className="flex gap-1 rounded-lg border border-border p-1">
+            {tab("same", "Same number", page.total_same)}
+            {tab("similar", "One character apart", page.total_similar)}
+          </div>
+        )}
+        {page && kind === "same" && page.total_same > 0 && (
+          <button
+            onClick={mergeAllSame}
+            disabled={busy !== null || loading}
+            className="rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-white hover:bg-primary/90 disabled:opacity-50"
+          >
+            {busy === "all" ? "Merging..." : `Merge all ${page.total_same} same-number groups`}
+          </button>
+        )}
       </div>
       {error && <p className="text-sm text-error">{error}</p>}
       {message && <p className="text-sm text-success">{message}</p>}
-      {groups && groups.length === 0 && <p className="text-sm text-fg-muted">No near-matching numbers found.</p>}
-      {groups?.map((group) => {
-        const id = group.vehicles[0].vehicle_no;
-        const target = keep[id] ?? id;
+      {page && page.total === 0 && <p className="text-sm text-fg-muted">Nothing found.</p>}
+      {page?.groups.map((group) => {
+        const id = group.vehicles[0].vehicle_no + "|" + group.vehicles.map((v) => v.vehicle_no).join(",");
+        const target = keep[id] ?? group.vehicles[0].vehicle_no;
         return (
           <div key={id} className="rounded-lg border border-border p-3">
-            <p className="mb-2 text-xs font-medium text-fg-muted">
-              {group.kind === "same"
-                ? "Same number, keyed differently"
-                : "One character apart — check these are really the same vehicle"}
-            </p>
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="text-fg-muted">
@@ -363,17 +430,40 @@ function NearMatchesCard({
               >
                 {busy === id ? "Working..." : `Merge into ${target}`}
               </button>
-              <button
-                onClick={() => markDistinct(group, id)}
-                disabled={busy !== null}
-                className="rounded-lg border border-border px-3 py-1.5 text-sm disabled:opacity-50"
-              >
-                Not the same vehicle
-              </button>
+              {group.kind === "similar" && (
+                <button
+                  onClick={() => markDistinct(group, id)}
+                  disabled={busy !== null}
+                  className="rounded-lg border border-border px-3 py-1.5 text-sm disabled:opacity-50"
+                >
+                  Not the same vehicle
+                </button>
+              )}
             </div>
           </div>
         );
       })}
+      {page && page.total > PAGE_SIZE && (
+        <div className="flex items-center gap-3 text-sm">
+          <button
+            onClick={() => void load(kind, Math.max(0, offset - PAGE_SIZE))}
+            disabled={loading || offset === 0}
+            className="rounded-lg border border-border px-3 py-1 disabled:opacity-50"
+          >
+            Previous
+          </button>
+          <span className="text-fg-muted">
+            {offset + 1}–{Math.min(offset + PAGE_SIZE, page.total)} of {page.total}
+          </span>
+          <button
+            onClick={() => void load(kind, offset + PAGE_SIZE)}
+            disabled={loading || offset + PAGE_SIZE >= page.total}
+            className="rounded-lg border border-border px-3 py-1 disabled:opacity-50"
+          >
+            Next
+          </button>
+        </div>
+      )}
     </Card>
   );
 }

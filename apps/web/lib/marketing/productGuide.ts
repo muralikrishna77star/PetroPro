@@ -31,7 +31,7 @@ export const GUIDE_ROLES: { key: RoleKey; name: string; also: string; starts: st
     name: "Owner",
     also: "Station owner or manager",
     starts: "Cashier Queue",
-    sees: "Everything an Operator sees, plus Dashboard, Reports, Catalog, Purchases, Rate Changes, Settings, Printer Settings and Audit Logs.",
+    sees: "Everything in PetroPro except Tech & Subscriptions: Dashboard, Reports, Catalog, Purchases, Rate Changes, Settings, Users, Backups, Legacy Import, Printer Settings and Audit Logs. Super Admin accounts are managed only by a Super Admin.",
   },
   {
     key: "super_admin",

@@ -7,12 +7,36 @@ import { auditLogsRepo } from "../repositories/auditLogs.js";
 export default async function vehicleRoutes(fastify: FastifyInstance) {
   fastify.get("/vehicles", { preHandler: fastify.authenticate }, async () => vehiclesRepo.list());
 
+  // The vehicle box on Billing and the Vehicles screen ask for what matches; the whole master is
+  // too big to send.
+  fastify.get<{ Querystring: { q?: string; customer_code?: string; limit?: string } }>(
+    "/vehicles/search",
+    { preHandler: fastify.authenticate },
+    async (request) =>
+      vehiclesRepo.search({
+        q: request.query.q,
+        customerCode: request.query.customer_code || null,
+        limit: request.query.limit ? Number(request.query.limit) : undefined,
+      }),
+  );
+
+  fastify.get<{ Querystring: { q?: string } }>("/vehicles/lookup", { preHandler: fastify.authenticate }, async (request) =>
+    vehiclesRepo.lookup(request.query.q ?? ""),
+  );
+
   // Numbers that look like the same vehicle keyed in different ways — the merge tool's list.
   // Registered before /vehicles/:vehicleNo, though find-my-way matches static paths first anyway.
-  fastify.get(
+  fastify.get<{ Querystring: { kind?: string; limit?: string; offset?: string } }>(
     "/vehicles/near-matches",
     { preHandler: fastify.requireRole("super_admin", "owner") },
-    async () => vehiclesRepo.nearMatches(),
+    async (request) => {
+      const { kind, limit, offset } = request.query;
+      return vehiclesRepo.nearMatches({
+        kind: kind === "same" || kind === "similar" ? kind : undefined,
+        limit: limit ? Number(limit) : undefined,
+        offset: offset ? Number(offset) : undefined,
+      });
+    },
   );
 
   fastify.get<{ Params: { vehicleNo: string } }>(
@@ -80,6 +104,17 @@ export default async function vehicleRoutes(fastify: FastifyInstance) {
       } catch (err) {
         return reply.code(400).send({ error: (err as Error).message });
       }
+    },
+  );
+
+  // Every plate keyed with different spacing or case, folded into its busiest number at once.
+  fastify.post(
+    "/vehicles/merge-same",
+    { preHandler: fastify.requireRole("super_admin", "owner") },
+    async (request) => {
+      const result = vehiclesRepo.mergeAllSame();
+      auditLogsRepo.record({ user_id: request.user.sub, action: "merge_same_vehicles", entity_type: "vehicle", details: result });
+      return result;
     },
   );
 

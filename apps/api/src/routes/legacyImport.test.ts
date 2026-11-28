@@ -34,6 +34,7 @@ test.after(async () => {
 
 const superToken = app.signAccessToken({ user_id: "boss", role: "super_admin", name: "Boss" }, createSession("boss", "password", undefined).sessionId);
 const ownerToken = app.signAccessToken({ user_id: "own", role: "owner", name: "Owner" }, createSession("own", "password", undefined).sessionId);
+const cashierToken = app.signAccessToken({ user_id: "kp", role: "operator", name: "Cashier" }, createSession("kp", "password", undefined).sessionId);
 
 type Field = [name: string, type: "C" | "N" | "D", length: number, decimals?: number];
 type Row = Record<string, string | number | null>;
@@ -168,13 +169,15 @@ function clearData() {
   db.exec("UPDATE customers SET due_amount = 0");
 }
 
-test("only a super admin can upload", async () => {
+test("only a super admin or an owner can upload", async () => {
   const file = dbf(BILL_FIELDS, [billRow(1)]);
   for (const endpoint of ["preview", "commit"] as const) {
     assert.equal((await send(endpoint, "DECBIL25.DBF", file, "", "")).statusCode, 401);
-    assert.equal((await send(endpoint, "DECBIL25.DBF", file, "", ownerToken)).statusCode, 403);
+    assert.equal((await send(endpoint, "DECBIL25.DBF", file, "", cashierToken)).statusCode, 403);
   }
   assert.equal(count("bills"), 0);
+  // Owners have every permission except the Technology page.
+  assert.equal((await send("preview", "DECBIL25.DBF", file, "", ownerToken)).statusCode, 200);
 });
 
 test("file names decide the type and period, with calendar years", () => {

@@ -15,7 +15,7 @@ import {
   type Tenant,
   type Vehicle,
 } from "@/lib/api";
-import { findVehicle, similarVehicles, vehicleKey } from "@/lib/vehicles";
+import { vehicleKey } from "@/lib/vehicles";
 import { useRequireSession } from "@/lib/useSession";
 import { BillPrintActions } from "@/components/BillPrintActions";
 import { Card } from "@/components/Card";
@@ -48,8 +48,15 @@ export default function BillingPage() {
   const [printOnSave, setPrintOnSave] = useState(false);
   const [items, setItems] = useState<Item[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
-  // The vehicle master, for the vehicle box: picking a customer's vehicle fills in the customer.
-  const [vehicles, setVehicles] = useState<Vehicle[]>([]);
+  // The vehicle box asks the server as you type — the vehicle master (100,000+ numbers) is far
+  // too big to load. `vehicleLookedUpFor` is the number the on-file answer belongs to.
+  const [vehicleMatches, setVehicleMatches] = useState<Vehicle[]>([]);
+  const [vehicleOnFileFor, setVehicleOnFileFor] = useState<{ typed: string; match: Vehicle | null; similar: Vehicle[] }>({
+    typed: "",
+    match: null,
+    similar: [],
+  });
+  const vehicleLookupSeq = useRef(0);
   const [pumps, setPumps] = useState<Pump[]>([]);
   const [tenant, setTenant] = useState<Tenant | null>(null);
   const [paymentType, setPaymentType] = useState<PaymentType>("cash");
@@ -163,7 +170,6 @@ export default function BillingPage() {
       })
       .catch(() => undefined);
     api.listCustomers(session.token).then(setCustomers).catch(() => undefined);
-    refreshVehicles();
     api.listPumps(session.token).then(setPumps).catch(() => undefined);
     api.getTenant(session.token).then(setTenant).catch(() => undefined);
     api
@@ -189,11 +195,6 @@ export default function BillingPage() {
   function refreshBusinessDate() {
     if (!session) return;
     api.getBusinessDate(session.token).then((r) => setBusinessDate(r.date)).catch(() => undefined);
-  }
-
-  function refreshVehicles() {
-    if (!session) return;
-    api.listVehicles(session.token).then(setVehicles).catch(() => undefined);
   }
 
   function refreshRecentBills() {
@@ -226,6 +227,40 @@ export default function BillingPage() {
       .catch(() => setPendingOrders([]));
   }, [session, paymentType, customerCode, customers]);
 
+  // As the vehicle number is typed (after a short pause): the box's suggestions — a Credit
+  // customer's own vehicles once one is chosen — whose vehicle it is, and "Did you mean" for a
+  // number not on file. Vehicle entered first fills in its owner as the Credit customer, and a
+  // Credit customer with just one vehicle gets it filled in.
+  const creditCustomerCode = paymentType === "credit" ? customerCode.trim().toUpperCase() : "";
+  const knownCreditCustomer = creditCustomerCode && customers.some((c) => c.code === creditCustomerCode) ? creditCustomerCode : "";
+  useEffect(() => {
+    if (!session) return;
+    const seq = ++vehicleLookupSeq.current;
+    const typed = vehicleNo.trim();
+    const timer = setTimeout(async () => {
+      try {
+        const [found, lookup] = await Promise.all([
+          api.searchVehicles(session.token, { q: typed, customerCode: knownCreditCustomer || undefined, limit: 50 }),
+          vehicleKey(typed).length >= 2
+            ? api.lookupVehicle(session.token, typed)
+            : Promise.resolve({ match: null, similar: [] as Vehicle[] }),
+        ]);
+        if (seq !== vehicleLookupSeq.current) return;
+        setVehicleMatches(found.vehicles);
+        setVehicleOnFileFor({ typed, match: lookup.match, similar: lookup.similar });
+        if (lookup.match?.customer_code && paymentType === "credit" && !customerCode.trim()) {
+          setCustomerCode(lookup.match.customer_code);
+        }
+        if (!typed && knownCreditCustomer && found.total === 1) setVehicleNo(found.vehicles[0].vehicle_no);
+      } catch {
+        // Offline or a hiccup: the box just offers nothing this time.
+      }
+    }, 200);
+    return () => clearTimeout(timer);
+    // Re-runs on what's typed and the chosen customer; the rest is read as it is when the answer lands.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, vehicleNo, knownCreditCustomer]);
+
   function selectPaymentType(next: PaymentType) {
     setPaymentType(next);
     setUpiConfirmed(false);
@@ -237,7 +272,7 @@ export default function BillingPage() {
       dropOrderLines();
     } else if (!customerCode.trim()) {
       // Vehicle entered before switching to Credit: its owner becomes the customer.
-      const owner = findVehicle(vehicles, vehicleNo)?.customer_code;
+      const owner = vehicleOnFileFor.typed === vehicleNo.trim() ? vehicleOnFileFor.match?.customer_code : undefined;
       if (owner) setCustomerCode(owner);
     }
   }
@@ -246,19 +281,10 @@ export default function BillingPage() {
   function handleCustomerChange(code: string) {
     setCustomerCode(code);
     if (selectedOrderNo !== null) dropOrderLines();
-    // A customer with just one vehicle on file gets it filled in.
-    const own = vehicles.filter((v) => v.customer_code === code.trim().toUpperCase());
-    if (own.length === 1 && !vehicleNo.trim()) setVehicleNo(own[0].vehicle_no);
   }
 
-  // Vehicle entered first: a vehicle on file under a customer fills in that customer for a Credit
-  // sale (and is shown for the others, whose bill picks the owner up on the server anyway).
   function handleVehicleChange(value: string) {
     setVehicleNo(value);
-    const onFile = findVehicle(vehicles, value);
-    if (onFile?.customer_code && paymentType === "credit" && !customerCode.trim()) {
-      setCustomerCode(onFile.customer_code);
-    }
   }
 
   function rateFor(itemCode: string): number {
@@ -424,15 +450,14 @@ export default function BillingPage() {
     (paymentType !== "upi" || upiConfirmed);
   const selectedItemName = items.find((i) => i.code === lineItemCode)?.name ?? "";
   const customerNameFor = (code: string) => customers.find((c) => c.code === code)?.name ?? "";
-  const creditCustomer = paymentType === "credit" ? customerCode.trim().toUpperCase() : "";
-  const creditCustomerVehicles = creditCustomer ? vehicles.filter((v) => v.customer_code === creditCustomer) : [];
-  // With a Credit customer chosen, the box offers that customer's vehicles; otherwise every vehicle.
-  const vehicleOptions = (creditCustomerVehicles.length > 0 ? creditCustomerVehicles : vehicles).map((v) => ({
+  const vehicleOptions = vehicleMatches.map((v) => ({
     value: v.vehicle_no,
     label: v.customer_code ? `${v.vehicle_no} — ${v.customer_code} ${customerNameFor(v.customer_code)}` : v.vehicle_no,
   }));
-  const vehicleOnFile = findVehicle(vehicles, vehicleNo);
-  const vehicleSuggestions = vehicleOnFile ? [] : similarVehicles(vehicles, vehicleNo);
+  // Only an answer for the number now in the box counts; until it arrives nothing is claimed.
+  const vehicleLookedUp = vehicleKey(vehicleNo).length >= 2 && vehicleOnFileFor.typed === vehicleNo.trim();
+  const vehicleOnFile = vehicleLookedUp ? vehicleOnFileFor.match : null;
+  const vehicleSuggestions = vehicleLookedUp ? vehicleOnFileFor.similar : [];
   const selectedItemTracksMileage = items.find((i) => i.code === lineItemCode)?.track_mileage === 1;
   // Legacy MAGE only ever tracked one odometer pair per bill (one tank, one fill) — so once a
   // line carries mileage, the option is withdrawn for every other line in this sale.
@@ -469,7 +494,6 @@ export default function BillingPage() {
       setInvoiceCustomer(paymentType === "credit" ? customerInfo : null);
       resetForm();
       refreshRecentBills();
-      refreshVehicles();
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message);
@@ -667,7 +691,7 @@ export default function BillingPage() {
                   )}
               </p>
             )}
-            {vehicleKey(vehicleNo).length >= 2 && !vehicleOnFile && (
+            {vehicleLookedUp && !vehicleOnFile && (
               <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
                 {vehicleSuggestions.length > 0 ? (
                   <>

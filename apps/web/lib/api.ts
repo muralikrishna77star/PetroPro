@@ -70,6 +70,8 @@ import type {
   TechCategory,
   TechCostModel,
   LegacyImportReport,
+  LegacyRefreshJob,
+  VehicleNearMatchPage,
   PrintJob,
   PrintJobStatus,
   PrintStation,
@@ -605,6 +607,26 @@ export const api = {
 
   previewLegacyFile: (token: string, file: File) => sendLegacyFile("preview", token, file),
 
+  /** Folder refresh: each file goes up on its own, then a preview or the real run starts in the
+   *  background and getLegacyRefresh checks on it. */
+  uploadRefreshFile: async (token: string, session: string, file: File) => {
+    const res = await authedFetch(
+      `${API_URL}/legacy-refresh/${session}/files?${new URLSearchParams({ filename: file.name })}`,
+      token,
+      { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file },
+    );
+    const data = await res.json().catch(() => undefined);
+    if (!res.ok) throw new ApiError((data as { error?: string })?.error ?? res.statusText, res.status);
+  },
+
+  startLegacyRefresh: (token: string, session: string, kind: "preview" | "commit", from: string) =>
+    request<{ state: "running" }>(`/legacy-refresh/${session}/${kind}`, { method: "POST", token, body: { from } }),
+
+  getLegacyRefresh: (token: string, session: string) => request<LegacyRefreshJob>(`/legacy-refresh/${session}`, { token }),
+
+  discardLegacyRefresh: (token: string, session: string) =>
+    request<{ ok: true }>(`/legacy-refresh/${session}`, { method: "DELETE", token }),
+
   commitLegacyFile: (token: string, file: File, withBackup: boolean) =>
     sendLegacyFile("commit", token, file, withBackup ? { backup: "1" } : {}),
 
@@ -673,13 +695,37 @@ export const api = {
 
   listVehicles: (token: string) => request<Vehicle[]>("/vehicles", { token }),
 
+  /** Vehicles matching what's typed (spaces/hyphens ignored), optionally one customer's. */
+  searchVehicles: (token: string, query: { q?: string; customerCode?: string; limit?: number }) => {
+    const params = new URLSearchParams();
+    if (query.q) params.set("q", query.q);
+    if (query.customerCode) params.set("customer_code", query.customerCode);
+    if (query.limit) params.set("limit", String(query.limit));
+    return request<{ vehicles: Vehicle[]; total: number }>(`/vehicles/search?${params}`, { token });
+  },
+
+  /** The vehicle a typed number means, or up to three one character away ("Did you mean"). */
+  lookupVehicle: (token: string, typed: string) =>
+    request<{ match: Vehicle | null; similar: Vehicle[] }>(`/vehicles/lookup?q=${encodeURIComponent(typed)}`, { token }),
+
   createVehicle: (token: string, body: { vehicle_no: string; customer_code: string | null }) =>
     request<Vehicle>("/vehicles", { method: "POST", token, body }),
 
   setVehicleOwner: (token: string, vehicleNo: string, customerCode: string | null) =>
     request<Vehicle>(`/vehicles/${encodeURIComponent(vehicleNo)}`, { method: "PUT", token, body: { customer_code: customerCode } }),
 
-  getVehicleNearMatches: (token: string) => request<VehicleNearMatchGroup[]>("/vehicles/near-matches", { token }),
+  getVehicleNearMatches: (token: string, query: { kind: "same" | "similar"; offset: number; limit: number }) =>
+    request<VehicleNearMatchPage>(
+      `/vehicles/near-matches?kind=${query.kind}&offset=${query.offset}&limit=${query.limit}`,
+      { token },
+    ),
+
+  mergeSameVehicles: (token: string) =>
+    request<{ groups: number; vehicles: number; bills: number; skipped_owner_conflicts: number }>("/vehicles/merge-same", {
+      method: "POST",
+      token,
+      body: {},
+    }),
 
   mergeVehicles: (token: string, keep: string, merge: string[]) =>
     request<VehicleMergeResult>("/vehicles/merge", { method: "POST", token, body: { keep, merge } }),

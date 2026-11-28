@@ -33,6 +33,7 @@ import communicationRoutes from "./routes/communication.js";
 import publicInvoiceRoutes from "./routes/publicInvoice.js";
 import techDashboardRoutes from "./routes/techDashboard.js";
 import legacyImportRoutes from "./routes/legacyImport.js";
+import legacyRefreshRoutes from "./routes/legacyRefresh.js";
 import printingRoutes from "./routes/printing.js";
 
 export async function buildApp() {
@@ -75,6 +76,7 @@ export async function buildApp() {
   await app.register(publicInvoiceRoutes);
   await app.register(techDashboardRoutes);
   await app.register(legacyImportRoutes);
+  await app.register(legacyRefreshRoutes);
   await app.register(printingRoutes);
 
   return app;
