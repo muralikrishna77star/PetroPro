@@ -717,6 +717,10 @@ export interface LegacyRefreshReport {
   to: string;
   committed: boolean;
   backup: string | null;
+  /** PetroPro's billing date after the refresh: Petbill's current bill date (DATESTAT.DBF). */
+  business_date: string;
+  /** Petbill's stock rows for that still-open day, brought in open. */
+  open_day_stock: number;
   /** Expected files not in the folder; a missing month's bills or stock blocks the real run. */
   missing_files: string[];
   removed: LegacyRefreshCounts & { pending_transactions: number };

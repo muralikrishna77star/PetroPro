@@ -51,7 +51,11 @@ export function LegacyFolderRefresh({ token }: { token: string }) {
         if (job.state === "done" && job.report) return job.report;
         if (job.state === "failed") throw new ApiError(job.error ?? "The refresh failed", 400);
       } catch (err) {
-        if (err instanceof ApiError && err.status !== 401 && err.status < 500 && err.status !== 404) throw err;
+        // The server forgets a job when it restarts; its transaction never committed.
+        if (err instanceof ApiError && err.status === 404) {
+          throw new ApiError("The server restarted before this finished, so nothing was changed. Choose the folder again.", 404);
+        }
+        if (err instanceof ApiError && err.status !== 401 && err.status < 500) throw err;
       }
     }
   }
@@ -171,6 +175,12 @@ export function LegacyFolderRefresh({ token }: { token: string }) {
             {done
               ? `Done. PetroPro now holds Petbill's data from ${report.from} to ${report.to}. Backup: ${report.backup}.`
               : `Preview — Petbill's business date is ${report.to}, so ${report.from} to ${report.to} would be replaced.`}
+          </p>
+          <p>
+            {done ? "Billing date is now " : "Billing date will be set to "}
+            <b>{report.business_date}</b>, Petbill&apos;s current bill date (DATESTAT.DBF). Its stock ({report.open_day_stock}{" "}
+            item{report.open_day_stock === 1 ? "" : "s"}) comes in open, so that day shows Petbill&apos;s sales so far and new
+            PetroPro bills add to them.
           </p>
           {blockingMissing.length > 0 && (
             <p className="text-error">

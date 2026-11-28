@@ -68,6 +68,10 @@ export interface RefreshReport {
   to: string;
   committed: boolean;
   backup: string | null;
+  /** PetroPro's billing date after the refresh: Petbill's current bill date (DATESTAT.DBF). */
+  business_date: string;
+  /** Petbill's stock rows for that still-open day, brought in open so PetroPro's bills add on. */
+  open_day_stock: number;
   missing_files: string[];
   removed: TableCounts & { pending_transactions: number };
   masters: MasterChange[];
@@ -474,6 +478,32 @@ function clearPeriod(from: string): TableCounts & { pending_transactions: number
   return removed;
 }
 
+/** Petbill's stock for its current bill date — the day it still has open. The per-file importer
+ *  leaves those rows out (an imported row is a closed one, and that would stop billing), so they're
+ *  added here as open rows: the day shows Petbill's sales so far, PetroPro's own bills add to them,
+ *  and Close Day closes it as usual. */
+function importOpenDayStock(dir: string, day: string): number {
+  const file = `${MONTHS[Number(day.slice(5, 7)) - 1]}STK${day.slice(2, 4)}.DBF`;
+  const filePath = path.join(dir, file);
+  if (!fs.existsSync(filePath)) return 0;
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO stock_daybook (item_code, sdate, opening, receipts, damaged, sales, closing, balance, closed)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+  );
+  let added = 0;
+  for (const row of readDbfRows(filePath)) {
+    const item = str(row, "ICODE");
+    if (str(row, "SDATE") !== day || !itemsRepo.get(item)) continue;
+    const figures = ["OSTOCK", "RECEIPTS", "DAMAGED", "SALES", "CSTOCK", "BALANCE"];
+    if (figures.some((k) => typeof row[k] === "number" && !Number.isFinite(row[k] as number))) continue;
+    added += Number(
+      insert.run(item, day, num(row, "OSTOCK"), num(row, "RECEIPTS"), num(row, "DAMAGED"), num(row, "SALES"), num(row, "CSTOCK"), num(row, "BALANCE"))
+        .changes,
+    );
+  }
+  return added;
+}
+
 // ---------- the run ----------
 
 export interface RefreshOptions {
@@ -493,12 +523,19 @@ export function runLegacyRefresh({ session, from, userId, commit }: RefreshOptio
 
   const to = petbillBusinessDate(dir);
   if (from > to) throw new LegacyRefreshError(`Petbill's business date is ${to}, before ${from}`);
+  // Petbill can be a day ahead (its day closed tonight); further means the PC's date is wrong.
+  const latest = (db.prepare("SELECT date(?, '+1 day') AS d").get(businessToday()) as { d: string }).d;
+  if (to > latest) {
+    throw new LegacyRefreshError(`Petbill's business date (${to}) is in the future. Check the date on the Petbill computer.`);
+  }
 
   const report: RefreshReport = {
     from,
     to,
     committed: false,
     backup: null,
+    business_date: to,
+    open_day_stock: 0,
     missing_files: expectedFiles(from, to).filter((f) => !staged.has(f)),
     removed: { bills: 0, bill_lines: 0, stock_days: 0, purchases: 0, receipts: 0, mileage: 0, pending_transactions: 0 },
     masters: [],
@@ -528,9 +565,10 @@ export function runLegacyRefresh({ session, from, userId, commit }: RefreshOptio
     refreshUsers(dir, userId, report);
 
     report.removed = clearPeriod(from);
-    // Petbill's business date is the day it still has open, so PetroPro carries on billing there:
-    // its stock is left open (the importer leaves out rows on or after the business date).
-    db.prepare("UPDATE business_date SET running_date = ? WHERE id = 1").run(to < businessToday() ? to : businessToday());
+    // PetroPro's billing date becomes Petbill's current bill date (DATESTAT.DBF), the day Petbill
+    // still has open, so billing carries on exactly where Petbill left off. That day's stock stays
+    // open: the importer leaves out stock rows on or after the billing date.
+    db.prepare("UPDATE business_date SET running_date = ? WHERE id = 1").run(to);
 
     for (const file of transactionFiles) {
       const { report: fileReport, apply } = analyze(file.name, fs.readFileSync(path.join(dir, file.name)));
@@ -548,6 +586,7 @@ export function runLegacyRefresh({ session, from, userId, commit }: RefreshOptio
         notes: fileReport.notes,
       });
     }
+    report.open_day_stock = importOpenDayStock(dir, to);
     report.after = countsFrom(from);
 
     if (commit) {
