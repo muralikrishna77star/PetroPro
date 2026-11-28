@@ -44,3 +44,14 @@ test("an Owner manages staff but can't create, promote to or change a Super Admi
   assert.equal((await call("POST", "/users/root/deactivate", {})).statusCode, 403);
   assert.equal((await call("POST", "/users/desk/reset-password", {})).statusCode, 200);
 });
+
+test("a cashier (Operator) can view reports but not change settings", async () => {
+  db.prepare("INSERT INTO users (user_id, name, password_hash, role) VALUES ('till', 'Till', ?, 'operator')").run(hashPassword("till-pass"));
+  const cashier = await login("till", "till-pass");
+  const as = (url: string, method: "GET" | "PUT" = "GET", payload?: unknown) =>
+    app.inject({ method, url, headers: { authorization: `Bearer ${cashier}` }, payload: payload as never });
+  for (const url of ["/reports/gst?from=2026-01-01&to=2026-12-31", "/reports/bills?from=2026-01-01&to=2026-12-31", "/reports/stock?from=2026-01-01&to=2026-12-31"]) {
+    assert.equal((await as(url)).statusCode, 200, url);
+  }
+  assert.equal((await as("/settings", "PUT", { OFFLINEMODE: "YES" })).statusCode, 403);
+});

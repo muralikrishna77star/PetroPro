@@ -78,7 +78,7 @@ function todayStr() {
 }
 
 export default function ReportsPage() {
-  const session = useRequireSession(["super_admin", "owner"]);
+  const session = useRequireSession(["super_admin", "owner", "operator"]);
   const [reportType, setReportType] = useState<ReportType>("sales-item");
   const [from, setFrom] = useState("2020-01-01");
   const [to, setTo] = useState(todayStr());
