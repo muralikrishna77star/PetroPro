@@ -99,6 +99,7 @@ function folder(): Record<string, Buffer> {
       [{ USER_ID: "KP", NAME: "KUMAR", PWD: "482913", LEVEL: 0 }, { USER_ID: "boss", NAME: "BOSS", PWD: "777777", LEVEL: 0 }],
     ),
     "DATESTAT.DBF": dbf([["DATEHLD", "D", 8]], [{ DATEHLD: "2026-05-03" }]),
+    "BILLNO.DBF": dbf([["BILLNO", "N", 10], ["TYPE", "C", 1]], [{ BILLNO: 900, TYPE: "C" }, { BILLNO: 300, TYPE: "R" }, { BILLNO: 0, TYPE: "N" }]),
     "APRBIL26.DBF": dbf(BILL, [bill(1, "2026-04-02"), bill(2, "2026-04-15", { QTY: 5, AMT: 500 })]),
     "APRSTK26.DBF": dbf(STOCK, [stock("2026-04-02")]),
     "MAYBIL26.DBF": dbf(BILL, [bill(3, "2026-05-03")]),
@@ -226,6 +227,9 @@ test("preview changes nothing; the refresh replaces the period, updates masters 
   // Petbill's still-open day comes in open: its sales so far show, and PetroPro can carry on billing.
   assert.equal(count("SELECT COUNT(*) AS n FROM stock_daybook WHERE sdate = '2026-05-03' AND closed = 0 AND sales = 10"), 1);
   assert.equal(done.report.open_day_stock, 1);
+  // Printed numbers: imported bills keep Petbill's, and the next ones continue Petbill's counters.
+  assert.equal(count("SELECT COUNT(*) AS n FROM bills WHERE bill_series = 'R' AND bill_number = 3 AND fin_year = '2026-27'"), 1);
+  assert.deepEqual(done.report.next_bill_numbers, { fin_year: "2026-27", cash: 901, credit: 301 });
   assert.equal((db.prepare("SELECT running_date AS d FROM business_date").get() as { d: string }).d, "2026-05-03");
 
   // Masters: Petbill's figures win; a phone Petbill doesn't have is kept.

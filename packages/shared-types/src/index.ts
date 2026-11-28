@@ -102,6 +102,12 @@ export interface Bill {
   cancelled_at: string | null;
   order_no: string | null;
   pump_code: string | null;
+  /** The number printed on the bill: per financial year and series (Cash/Credit, or one series),
+   *  so it repeats across series and years. `bill_no` is the internal id used in links. */
+  bill_number?: number | null;
+  /** C cash/UPI/card, R credit, S single series, K Petbill kerosene, P PetroPro's earlier numbering. */
+  bill_series?: string | null;
+  fin_year?: string | null;
 }
 
 export interface SettleResponse {
@@ -230,6 +236,7 @@ export interface StockSummaryRow {
 export interface MileageReportRow {
   id: number;
   bill_no: number;
+  bill_number?: number;
   bill_date: string;
   order_no: string | null;
   vehicle_no: string | null;
@@ -371,6 +378,7 @@ export interface CustomerStatement {
   lines: {
     bill_date: string;
     bill_no: number;
+    bill_number?: number;
     order_no: string | null;
     vehicle_no: string | null;
     item_name: string;
@@ -721,6 +729,8 @@ export interface LegacyRefreshReport {
   business_date: string;
   /** Petbill's stock rows for that still-open day, brought in open. */
   open_day_stock: number;
+  /** The next printed bill numbers after the refresh, continuing Petbill's (BILLNO.DBF). */
+  next_bill_numbers: { fin_year: string; cash: number; credit: number };
   /** Expected files not in the folder; a missing month's bills or stock blocks the real run. */
   missing_files: string[];
   removed: LegacyRefreshCounts & { pending_transactions: number };
@@ -901,6 +911,14 @@ export interface CustomerItem {
   code: string;
   name: string;
   price_retail: number;
+}
+
+/** Printed bill numbering (GET/PUT /bill-numbering): separate Cash and Credit series, or one. */
+export interface BillNumbering {
+  fin_year: string;
+  mode: "by_type" | "single";
+  /** Next number of each series this financial year: C cash/UPI/card, R credit, S single. */
+  next: { C: number; R: number; S: number };
 }
 
 /** Close Day's settings (apps/api's repositories/closeDaySettings.ts). */

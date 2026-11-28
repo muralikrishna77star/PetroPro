@@ -7,6 +7,7 @@ import type {
 } from "@petropro/shared-types";
 import { db } from "../db/client.js";
 import { billsRepo, type Bill, type BillLine } from "../repositories/bills.js";
+import { printedBillNo } from "../repositories/billNumbers.js";
 import { tenantsRepo } from "../repositories/tenants.js";
 
 /**
@@ -202,12 +203,14 @@ export function buildBillReceipt(
   const heading = PAYMENT_HEADINGS[bill.payment_type] ?? `${bill.payment_type.toUpperCase()} SALES`;
   const showOrder = bill.payment_type === "credit" && bill.order_no;
   for (const row of leftRight(heading, showOrder ? `ORD NO. ${bill.order_no}` : "", width)) text(row);
-  for (const row of leftRight(`Bill No. ${bill.bill_no}`, `DT :${legacyDate(bill.bill_date)}`, width)) text(row);
+  for (const row of leftRight(`Bill No. ${printedBillNo(bill)}`, `DT :${legacyDate(bill.bill_date)}`, width)) text(row);
   // Bills made before local_time existed fall back to bill_date, which holds UTC on those, and local
   // time on imported ones. The two can't be told apart.
   const time = bill.local_time ?? bill.bill_date.slice(11, 19);
   if (time && time !== "00:00:00") text(`Time :${time}`);
-  if (bill.legacy_bill_no) text(`Petbill Bill No. ${bill.legacy_bill_no}`);
+  // An imported Petbill bill already prints Petbill's number above; only an older import whose
+  // printed number is PetroPro's own needs it spelled out.
+  if (bill.legacy_bill_no && bill.legacy_bill_no !== printedBillNo(bill)) text(`Petbill Bill No. ${bill.legacy_bill_no}`);
   rule();
 
   const layout = layoutFor(width);

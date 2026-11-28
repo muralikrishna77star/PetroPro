@@ -1,4 +1,5 @@
 import PDFDocument from "pdfkit";
+import { printedBillNo, seriesName } from "../repositories/billNumbers.js";
 import { billsRepo } from "../repositories/bills.js";
 import { tenantsRepo } from "../repositories/tenants.js";
 import { itemsRepo } from "../repositories/items.js";
@@ -46,7 +47,8 @@ export function generateInvoicePdf(billNo: number): Promise<Buffer> {
       doc.fillColor("black").font("Helvetica");
     }
 
-    doc.fontSize(11).text(`Invoice #${bill.bill_no}`, { continued: true }).text(`Date: ${bill.bill_date}`, {
+    const series = seriesName(bill.bill_series);
+    doc.fontSize(11).text(`${series ? `${series} ` : ""}Invoice #${printedBillNo(bill)}`, { continued: true }).text(`Date: ${bill.bill_date}`, {
       align: "right",
     });
     if (bill.vehicle_no) doc.text(`Vehicle: ${bill.vehicle_no}`);

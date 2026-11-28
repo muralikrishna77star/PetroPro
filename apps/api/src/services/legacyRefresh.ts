@@ -9,6 +9,7 @@ import { usersRepo } from "../repositories/users.js";
 import { tenantsRepo } from "../repositories/tenants.js";
 import { vehiclesRepo, vehicleKey } from "../repositories/vehicles.js";
 import { businessToday } from "../repositories/businessDate.js";
+import { billNumbersRepo, finYearOf } from "../repositories/billNumbers.js";
 import { auditLogsRepo } from "../repositories/auditLogs.js";
 import { hashPassword } from "./auth.js";
 import { createBackup } from "./backup.js";
@@ -27,7 +28,17 @@ import { analyze, parseLegacyFilename, type LegacyFilePeriod } from "./legacyImp
  * real run takes a backup first.
  */
 
-export const MASTER_FILES = ["GROUP.DBF", "ITEM.DBF", "CUSTOMER.DBF", "VEH_DET.DBF", "USERTAB.DBF", "DATESTAT.DBF", "HEADINGS.DBF", "SETTINGS.DBF"];
+export const MASTER_FILES = [
+  "GROUP.DBF",
+  "ITEM.DBF",
+  "CUSTOMER.DBF",
+  "VEH_DET.DBF",
+  "USERTAB.DBF",
+  "DATESTAT.DBF",
+  "HEADINGS.DBF",
+  "SETTINGS.DBF",
+  "BILLNO.DBF",
+];
 const REQUIRED_MASTERS = ["GROUP.DBF", "ITEM.DBF", "CUSTOMER.DBF", "VEH_DET.DBF", "USERTAB.DBF", "DATESTAT.DBF"];
 const SESSION_PATTERN = /^[a-f0-9-]{8,64}$/;
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
@@ -72,6 +83,8 @@ export interface RefreshReport {
   business_date: string;
   /** Petbill's stock rows for that still-open day, brought in open so PetroPro's bills add on. */
   open_day_stock: number;
+  /** The next printed bill numbers after the refresh, continuing Petbill's (BILLNO.DBF). */
+  next_bill_numbers: { fin_year: string; cash: number; credit: number };
   missing_files: string[];
   removed: TableCounts & { pending_transactions: number };
   masters: MasterChange[];
@@ -473,6 +486,8 @@ function clearPeriod(from: string): TableCounts & { pending_transactions: number
   db.exec("DROP TABLE temp.refresh_bills");
 
   db.prepare("DELETE FROM stock_daybook WHERE sdate >= ?").run(from);
+  // The counters of the years being replaced start again from the bills imported into them.
+  billNumbersRepo.resetFrom(finYearOf(from));
   db.prepare("DELETE FROM purchases WHERE date(pur_date) >= ?").run(from);
   db.prepare("DELETE FROM receipts WHERE date(rec_date) >= ?").run(from);
   return removed;
@@ -502,6 +517,21 @@ function importOpenDayStock(dir: string, day: string): number {
     );
   }
   return added;
+}
+
+/** Carries Petbill's bill-number counters (BILLNO.DBF: the last number of each type, C and R)
+ *  into PetroPro for Petbill's current financial year, so the next bill continues Petbill's
+ *  numbering even if some of Petbill's bills couldn't be imported. */
+function continueBillNumbers(dir: string, day: string): RefreshReport["next_bill_numbers"] {
+  const finYear = finYearOf(day);
+  const file = path.join(dir, "BILLNO.DBF");
+  if (fs.existsSync(file)) {
+    for (const row of readDbfRows(file)) {
+      const type = str(row, "TYPE").toUpperCase();
+      if (type === "C" || type === "R") billNumbersRepo.raiseTo(finYear, type, num(row, "BILLNO"));
+    }
+  }
+  return { fin_year: finYear, cash: billNumbersRepo.last(finYear, "C") + 1, credit: billNumbersRepo.last(finYear, "R") + 1 };
 }
 
 // ---------- the run ----------
@@ -536,6 +566,7 @@ export function runLegacyRefresh({ session, from, userId, commit }: RefreshOptio
     backup: null,
     business_date: to,
     open_day_stock: 0,
+    next_bill_numbers: { fin_year: finYearOf(to), cash: 0, credit: 0 },
     missing_files: expectedFiles(from, to).filter((f) => !staged.has(f)),
     removed: { bills: 0, bill_lines: 0, stock_days: 0, purchases: 0, receipts: 0, mileage: 0, pending_transactions: 0 },
     masters: [],
@@ -587,6 +618,7 @@ export function runLegacyRefresh({ session, from, userId, commit }: RefreshOptio
       });
     }
     report.open_day_stock = importOpenDayStock(dir, to);
+    report.next_bill_numbers = continueBillNumbers(dir, to);
     report.after = countsFrom(from);
 
     if (commit) {

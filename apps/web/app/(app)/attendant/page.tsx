@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, type Item, type Pump, type SettleResponse, type Tenant } from "@/lib/api";
 import { useRequireSession } from "@/lib/useSession";
+import { shownBillNo } from "@/lib/billNumber";
 import { Card } from "@/components/Card";
 import { Combobox } from "@/components/ui/Combobox";
 import { PaymentQrPanel } from "@/components/PaymentQrPanel";
@@ -135,7 +136,7 @@ export default function AttendantPage() {
           lines: [{ item_code: itemCode, qty: qtyNum ?? 0, odometer: odometerNum }],
         });
         setSettledInvoice(result);
-        setMessage({ kind: "ok", text: `Bill #${result.bill.bill_no} settled — ₹${result.bill.grand_total.toFixed(2)}` });
+        setMessage({ kind: "ok", text: `Bill #${shownBillNo(result.bill)} settled — ₹${result.bill.grand_total.toFixed(2)}` });
         setVehicleNo("");
         setQty("");
         setOdometer("");

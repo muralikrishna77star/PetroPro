@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, type Item, type PendingTransaction, type SettleResponse, type Tenant } from "@/lib/api";
 import { useRequireSession } from "@/lib/useSession";
+import { billSeriesName, shownBillNo } from "@/lib/billNumber";
 import { Card } from "@/components/Card";
 import { Combobox } from "@/components/ui/Combobox";
 import { PaymentQrPanel } from "@/components/PaymentQrPanel";
@@ -195,7 +196,7 @@ export default function CashierPage() {
       {invoice && (
         <div className="rounded-2xl border border-success/40 bg-success/10 p-4 text-sm  ">
           <h2 className="mb-2 font-medium text-success ">
-            Invoice #{invoice.bill.bill_no}
+            {billSeriesName(invoice.bill.bill_series) ?? ""} Invoice #{shownBillNo(invoice.bill)}
           </h2>
           <ul className="mb-2">
             {invoice.lines.map((line) => (

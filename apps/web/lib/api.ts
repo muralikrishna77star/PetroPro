@@ -7,6 +7,7 @@ import type {
   Bill,
   BillLine,
   CashierSalesRow,
+  BillNumbering,
   CloseDaySales,
   CloseDaySettings,
   CloseDaySummary,
@@ -101,6 +102,7 @@ export type {
   Bill,
   BillLine,
   CashierSalesRow,
+  BillNumbering,
   CloseDaySales,
   CloseDaySettings,
   CloseDaySummary,
@@ -398,6 +400,14 @@ export const api = {
   ) => request<SettleResponse>("/bills", { method: "POST", token, body }),
 
   getBill: (token: string, billNo: number) => request<SettleResponse>(`/bills/${billNo}`, { token }),
+
+  /** Bills printed with this number (Cash and Credit, and each financial year, count separately). */
+  findBillsByNumber: (token: string, number: number) => request<Bill[]>(`/bills/find?number=${number}`, { token }),
+
+  getBillNumbering: (token: string) => request<BillNumbering>("/bill-numbering", { token }),
+
+  setBillNumbering: (token: string, mode: BillNumbering["mode"]) =>
+    request<BillNumbering>("/bill-numbering", { method: "PUT", token, body: { mode } }),
 
   getRecentBills: (token: string, limit = 5) => request<Bill[]>(`/bills/recent?limit=${limit}`, { token }),
 
@@ -781,7 +791,7 @@ export interface CustomerReport {
   opening_balance: number;
   closing_balance: number;
   ledger: LedgerEntry[];
-  purchases: { bill_no: number; bill_date: string; vehicle_no: string | null; payment_type: string; grand_total: number }[];
+  purchases: { bill_no: number; bill_number?: number; bill_date: string; vehicle_no: string | null; payment_type: string; grand_total: number }[];
 }
 
 export const customerApi = {

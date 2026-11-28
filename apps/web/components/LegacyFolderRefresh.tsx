@@ -7,7 +7,7 @@ import { Card } from "@/components/Card";
 import { SectionLabel } from "@/components/SectionLabel";
 
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
-const MASTERS = ["GROUP.DBF", "ITEM.DBF", "CUSTOMER.DBF", "VEH_DET.DBF", "USERTAB.DBF", "DATESTAT.DBF", "HEADINGS.DBF", "SETTINGS.DBF"];
+const MASTERS = ["GROUP.DBF", "ITEM.DBF", "CUSTOMER.DBF", "VEH_DET.DBF", "USERTAB.DBF", "DATESTAT.DBF", "HEADINGS.DBF", "SETTINGS.DBF", "BILLNO.DBF"];
 const TRANSACTION = /^(?:(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(BIL|STK)|(PURCH|RECPT|MAGE))(\d{2})\.DBF$/;
 const money = (amount: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(amount);
 
@@ -180,7 +180,8 @@ export function LegacyFolderRefresh({ token }: { token: string }) {
             {done ? "Billing date is now " : "Billing date will be set to "}
             <b>{report.business_date}</b>, Petbill&apos;s current bill date (DATESTAT.DBF). Its stock ({report.open_day_stock}{" "}
             item{report.open_day_stock === 1 ? "" : "s"}) comes in open, so that day shows Petbill&apos;s sales so far and new
-            PetroPro bills add to them.
+            PetroPro bills add to them. Next bill numbers ({report.next_bill_numbers.fin_year}): Cash{" "}
+            <b>{report.next_bill_numbers.cash}</b>, Credit <b>{report.next_bill_numbers.credit}</b>, continuing Petbill&apos;s.
           </p>
           {blockingMissing.length > 0 && (
             <p className="text-error">

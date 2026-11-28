@@ -28,6 +28,8 @@ import {
   type CustomerStatementQuery,
 } from "@/lib/api";
 import { useRequireSession } from "@/lib/useSession";
+import { toAfterFrom } from "@/lib/dateRange";
+import { billLabel } from "@/lib/billNumber";
 import { MileageTotals } from "@/components/MileageTotals";
 import { Card } from "@/components/Card";
 
@@ -242,7 +244,11 @@ export default function ReportsPage() {
                   type="date"
                   className="rounded-lg border border-border px-3 py-1.5 text-sm  bg-bg-elevated"
                   value={from}
-                  onChange={(e) => setFrom(e.target.value)}
+                  onChange={(e) => {
+                    const picked = e.target.value;
+                    setFrom(picked);
+                    setTo((current) => toAfterFrom(picked, current));
+                  }}
                 />
               </div>
               <div>
@@ -528,7 +534,7 @@ function ReportTable({ reportType, rows, items }: { reportType: ReportType; rows
       return (
         <Table
           headers={["Bill #", "Date", "Vehicle", "Customer", "Total", "Status"]}
-          rows={data.map((b) => [b.bill_no, b.bill_date, b.vehicle_no ?? "—", b.customer_code ?? "—", money(b.grand_total), b.status])}
+          rows={data.map((b) => [billLabel(b), b.bill_date, b.vehicle_no ?? "—", b.customer_code ?? "—", money(b.grand_total), b.status])}
         />
       );
     }
@@ -605,7 +611,7 @@ function ReportTable({ reportType, rows, items }: { reportType: ReportType; rows
           headers={["Bill Date", "Bill No", "Vehicle", "Item", "Previous km", "KMR", "Mileage", "Qty", "Rate", "Amount"]}
           rows={data.map((r) => [
             r.bill_date,
-            r.bill_no,
+            r.bill_number ?? r.bill_no,
             r.vehicle_no ?? "—",
             r.item_name,
             r.odometer_prev ?? "—",

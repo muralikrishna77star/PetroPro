@@ -30,7 +30,7 @@ export function getMileageReport(opts: MileageReportOptions): MileageReport {
   const vehicle = opts.vehicleNo?.trim() ?? "";
   const rows = db
     .prepare(
-      `SELECT l.id, l.bill_no, date(b.bill_date) AS bill_date, b.order_no, b.vehicle_no, l.item_code,
+      `SELECT l.id, l.bill_no, COALESCE(b.bill_number, b.bill_no) AS bill_number, date(b.bill_date) AS bill_date, b.order_no, b.vehicle_no, l.item_code,
               COALESCE(i.name, l.item_code) AS item_name, l.qty, l.rate, l.amount,
               m.odometer_prev, m.odometer_curr, m.mileage
        FROM bill_lines l

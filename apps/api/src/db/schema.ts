@@ -488,6 +488,32 @@ export function applySchema(db: DatabaseSync): void {
   ensureColumn(db, "bills", "local_time", "TEXT");
   ensureColumn(db, "bills", "legacy_bill_no", "INTEGER");
   ensureColumn(db, "bills", "legacy_status", "TEXT");
+  // Printed bill numbers (repositories/billNumbers.ts): bill_no stays the internal id; bill_number
+  // is the per-financial-year, per-series number people see, as Petbill numbered its bills.
+  ensureColumn(db, "bills", "bill_number", "INTEGER");
+  ensureColumn(db, "bills", "bill_series", "TEXT");
+  ensureColumn(db, "bills", "fin_year", "TEXT");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS bill_number_counters (
+      fin_year TEXT NOT NULL,
+      series TEXT NOT NULL,
+      last_no INTEGER NOT NULL,
+      PRIMARY KEY (fin_year, series)
+    );
+    CREATE INDEX IF NOT EXISTS idx_bills_number ON bills(fin_year, bill_series, bill_number);
+    CREATE INDEX IF NOT EXISTS idx_bills_bill_number ON bills(bill_number);
+  `);
+  // Bills from before printed numbers existed: an imported Petbill bill takes Petbill's number and
+  // type; one PetroPro made keeps the number it was printed with (its bill_no), in series P.
+  db.exec(`
+    UPDATE bills SET
+      bill_number = COALESCE(legacy_bill_no, bill_no),
+      bill_series = CASE WHEN legacy_bill_no IS NOT NULL THEN COALESCE(NULLIF(TRIM(legacy_status), ''), 'C') ELSE 'P' END,
+      fin_year = printf('%d-%02d',
+        CAST(substr(bill_date, 1, 4) AS INTEGER) - (CAST(substr(bill_date, 6, 2) AS INTEGER) < 4),
+        (CAST(substr(bill_date, 1, 4) AS INTEGER) - (CAST(substr(bill_date, 6, 2) AS INTEGER) < 4) + 1) % 100)
+    WHERE bill_number IS NULL
+  `);
   // QR-scanned invoice page's optional "send to my WhatsApp" (routes/publicInvoice.ts). Off by
   // default: it hands out a bill link that lives for days rather than the QR's 30 minutes.
   ensureColumn(db, "communication_settings", "qr_whatsapp_enabled", "INTEGER NOT NULL DEFAULT 0");

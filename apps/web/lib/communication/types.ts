@@ -6,6 +6,8 @@ export type { CommunicationChannel };
  *  whatever the operator currently has typed/confirmed — may be null until they fill it in. */
 export interface CommunicationSendRequest {
   billNo: number;
+  /** The number printed on the bill, for the message text (billNo is the internal id). */
+  shownBillNo?: number;
   customerCode: string | null;
   customerName: string | null;
   mobileNumber: string | null;
