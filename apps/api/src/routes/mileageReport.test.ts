@@ -90,11 +90,12 @@ test("the vehicle report matches exactly by default, or containing, without wild
   assert.equal((await vehicleReport(`vehicle_no=X%2577&match=contains&${RANGE}`)).rows.length, 0);
 });
 
-test("the vehicle report needs a vehicle and sensible dates, and stays manager-only", async () => {
+test("the vehicle report needs a vehicle and sensible dates, and is open to cashiers", async () => {
   assert.equal((await get(`/reports/mileage?${RANGE}`)).statusCode, 400);
   assert.equal((await get("/reports/mileage?vehicle_no=X&from=2026-13-40&to=2026-11-30")).statusCode, 400);
   assert.equal((await get("/reports/mileage?vehicle_no=X&from=2026-11-30&to=2026-11-01")).statusCode, 400);
-  assert.equal((await get(`/reports/mileage?vehicle_no=X&${RANGE}`, cashier)).statusCode, 403);
+  // Reports are open to cashiers too (they're read-only).
+  assert.notEqual((await get(`/reports/mileage?vehicle_no=X&${RANGE}`, cashier)).statusCode, 403);
   assert.equal((await get(`/reports/mileage?vehicle_no=X&${RANGE}`, "")).statusCode, 401);
 });
 

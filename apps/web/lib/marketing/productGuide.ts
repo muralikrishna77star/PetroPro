@@ -24,7 +24,7 @@ export const GUIDE_ROLES: { key: RoleKey; name: string; also: string; starts: st
     name: "Operator",
     also: "Cashier",
     starts: "Cashier Queue",
-    sees: "Cashier Queue, Billing, Customers and their own shift. A “Billing screen only” account sees just Billing.",
+    sees: "Cashier Queue, Billing, Customers, Reports and their own shift. A “Billing screen only” account sees just Billing.",
   },
   {
     key: "owner",
@@ -196,7 +196,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     id: "reports",
     nav: "Reports",
     title: "Run sales, GST and stock reports",
-    roles: ["owner", "super_admin"],
+    roles: ["operator", "owner", "super_admin"],
     where: "Reports",
     intro: "Every report reads from the same bills, so the figures always agree with each other.",
     steps: [

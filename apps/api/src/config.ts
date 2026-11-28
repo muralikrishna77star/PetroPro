@@ -27,4 +27,7 @@ export const config = {
   vercelApiToken: process.env.VERCEL_API_TOKEN ?? "",
   vercelTeamId: process.env.VERCEL_TEAM_ID ?? "",
   githubToken: process.env.GITHUB_TOKEN ?? "",
+  // Break-glass: e-mails or user ids made Super Admin at startup (services/superAdminRecovery.ts).
+  // Set as a Fly secret only while needed, then remove it.
+  superAdminRecovery: process.env.SUPER_ADMIN_RECOVERY ?? "",
 };

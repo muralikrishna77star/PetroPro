@@ -33,11 +33,13 @@ function resolveRange(query: RangeQuery): { from: string; to: string; granularit
 }
 
 export default async function reportRoutes(fastify: FastifyInstance) {
-  const managerOnly = fastify.requireRole("super_admin", "owner");
+  // Reports are read-only, so cashiers (operators) can run them too. A "Billing screen only"
+  // account still can't: plugins/auth.ts limits it to the Billing screen's own routes.
+  const reportViewers = fastify.requireRole("super_admin", "owner", "operator");
 
   fastify.get<{ Querystring: RangeQuery & { groupBy?: string } }>(
     "/reports/sales",
-    { preHandler: managerOnly },
+    { preHandler: reportViewers },
     async (request, reply) => {
       const { from, to, granularity } = resolveRange(request.query);
       switch (request.query.groupBy) {
@@ -60,7 +62,7 @@ export default async function reportRoutes(fastify: FastifyInstance) {
 
   fastify.get<{ Querystring: RangeQuery & { status?: string } }>(
     "/reports/bills",
-    { preHandler: managerOnly },
+    { preHandler: reportViewers },
     async (request) => {
       const { from, to } = resolveRange(request.query);
       return reportsRepo.billRegister(from, to, request.query.status);
@@ -69,7 +71,7 @@ export default async function reportRoutes(fastify: FastifyInstance) {
 
   fastify.get<{ Querystring: RangeQuery }>(
     "/reports/vehicles",
-    { preHandler: managerOnly },
+    { preHandler: reportViewers },
     async (request) => {
       const { from, to } = resolveRange(request.query);
       return reportsRepo.vehicleSales(from, to);
@@ -78,21 +80,21 @@ export default async function reportRoutes(fastify: FastifyInstance) {
 
   fastify.get<{ Querystring: RangeQuery }>(
     "/reports/fleet-cards",
-    { preHandler: managerOnly },
+    { preHandler: reportViewers },
     async (request) => {
       const { from, to } = resolveRange(request.query);
       return reportsRepo.fleetCardSales(from, to);
     },
   );
 
-  fastify.get<{ Querystring: RangeQuery }>("/reports/gst", { preHandler: managerOnly }, async (request) => {
+  fastify.get<{ Querystring: RangeQuery }>("/reports/gst", { preHandler: reportViewers }, async (request) => {
     const { from, to, granularity } = resolveRange(request.query);
     return reportsRepo.gstSummary(from, to, granularity);
   });
 
   fastify.get<{ Querystring: RangeQuery }>(
     "/reports/gst.xlsx",
-    { preHandler: managerOnly },
+    { preHandler: reportViewers },
     async (request, reply) => {
       const { from, to, granularity } = resolveRange(request.query);
       const buffer = await generateGstSummaryExcel(from, to, granularity);
@@ -105,7 +107,7 @@ export default async function reportRoutes(fastify: FastifyInstance) {
 
   fastify.get<{ Querystring: RangeQuery & { item_code?: string } }>(
     "/reports/stock",
-    { preHandler: managerOnly },
+    { preHandler: reportViewers },
     async (request) => {
       const { from, to } = resolveRange(request.query);
       return stockRepo.listRange(from, to, request.query.item_code);
@@ -116,7 +118,7 @@ export default async function reportRoutes(fastify: FastifyInstance) {
   // per-day "Stock Day-book" above, which carries the running `balance` the dashboard depends on.
   fastify.get<{ Querystring: RangeQuery & { item_code?: string } }>(
     "/reports/stock-summary",
-    { preHandler: managerOnly },
+    { preHandler: reportViewers },
     async (request) => {
       const { from, to, granularity } = resolveRange(request.query);
       return reportsRepo.stockSummary(from, to, granularity, request.query.item_code);
@@ -125,7 +127,7 @@ export default async function reportRoutes(fastify: FastifyInstance) {
 
   fastify.get<{ Querystring: RangeQuery & { item_code?: string } }>(
     "/reports/purchases",
-    { preHandler: managerOnly },
+    { preHandler: reportViewers },
     async (request) => {
       const { from, to } = resolveRange(request.query);
       return purchasesRepo.listRange(from, to, request.query.item_code);
@@ -137,7 +139,7 @@ export default async function reportRoutes(fastify: FastifyInstance) {
   // stays the flat/raw per-purchase list.
   fastify.get<{ Querystring: RangeQuery }>(
     "/reports/purchases-by-group",
-    { preHandler: managerOnly },
+    { preHandler: reportViewers },
     async (request) => {
       const { from, to, granularity } = resolveRange(request.query);
       return reportsRepo.purchasesByGroupItems(from, to, granularity);
@@ -146,7 +148,7 @@ export default async function reportRoutes(fastify: FastifyInstance) {
 
   fastify.get<{ Params: { code: string }; Querystring: RangeQuery }>(
     "/reports/customers/:code/ledger",
-    { preHandler: managerOnly },
+    { preHandler: reportViewers },
     async (request) => getCustomerLedger(request.params.code, request.query.from, request.query.to),
   );
 
@@ -166,7 +168,7 @@ export default async function reportRoutes(fastify: FastifyInstance) {
 
   fastify.get<{ Params: { code: string }; Querystring: StatementQuery }>(
     "/reports/customers/:code/statement",
-    { preHandler: managerOnly },
+    { preHandler: reportViewers },
     async (request, reply) => {
       try {
         return getCustomerStatement(statementOptions(request.params.code, request.query));
@@ -178,7 +180,7 @@ export default async function reportRoutes(fastify: FastifyInstance) {
 
   fastify.get<{ Params: { code: string }; Querystring: StatementQuery }>(
     "/reports/customers/:code/statement.pdf",
-    { preHandler: managerOnly },
+    { preHandler: reportViewers },
     async (request, reply) => {
       let statement;
       try {
@@ -202,7 +204,7 @@ export default async function reportRoutes(fastify: FastifyInstance) {
 
   fastify.get<{ Querystring: { vehicle_no?: string; from?: string; to?: string; match?: string } }>(
     "/reports/mileage",
-    { preHandler: managerOnly },
+    { preHandler: reportViewers },
     async (request, reply) => {
       const { vehicle_no, from = "0000-01-01", to = "9999-12-31", match } = request.query;
       if (!vehicle_no?.trim()) {
