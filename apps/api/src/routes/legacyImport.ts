@@ -13,7 +13,7 @@ export default async function legacyImportRoutes(fastify: FastifyInstance) {
   // Scoped to this plugin. The file's raw bytes are the request body, and its name is in the URL.
   fastify.addContentTypeParser("application/octet-stream", { parseAs: "buffer" }, (_request, body, done) => done(null, body));
 
-  const options = { preHandler: fastify.requireRole("super_admin"), bodyLimit: MAX_FILE_BYTES };
+  const options = { preHandler: fastify.requireRole("super_admin", "owner"), bodyLimit: MAX_FILE_BYTES };
 
   fastify.post<{ Querystring: FileQuery; Body: Buffer }>("/legacy-import/preview", options, async (request, reply) => {
     const { filename } = request.query;

@@ -29,6 +29,10 @@ PetBro.zip
 # data, must never be committed or uploaded to any build/deploy service.
 WorkareaTill29Mar2026/
 WorkareaTill29Mar2026.zip
+# Real Petbill work folder copied on 2026-11-28 for the April-November 2026 refresh (Legacy
+# Import -> Refresh from a Petbill folder): real customer, vehicle, bill and user data.
+20261128PetData/
+20261128-Workarea-*.zip
 
 # Vercel CLI project link (machine-local, per Vercel's own convention)
 .vercel

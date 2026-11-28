@@ -701,6 +701,57 @@ export interface LegacyImportReport {
   backup: string | null;
 }
 
+/** Refreshing from a whole Petbill folder (apps/api's services/legacyRefresh.ts): masters updated,
+ *  and every transaction from `from` to Petbill's business date `to` replaced. */
+export interface LegacyRefreshCounts {
+  bills: number;
+  bill_lines: number;
+  stock_days: number;
+  purchases: number;
+  receipts: number;
+  mileage: number;
+}
+
+export interface LegacyRefreshReport {
+  from: string;
+  to: string;
+  committed: boolean;
+  backup: string | null;
+  /** Expected files not in the folder; a missing month's bills or stock blocks the real run. */
+  missing_files: string[];
+  removed: LegacyRefreshCounts & { pending_transactions: number };
+  masters: { table: string; added: number; updated: number; unchanged: number; skipped: number }[];
+  users: { user_id: string; name: string; action: "added" | "updated"; role: string; password: "legacy" | "unchanged" | "temporary" }[];
+  user_notes: string[];
+  files: {
+    filename: string;
+    kind: string | null;
+    period: string | null;
+    rows: number;
+    imported: number;
+    lines: number;
+    amount: number;
+    skipped: LegacyImportSkip[];
+    notes: string[];
+  }[];
+  after: LegacyRefreshCounts;
+}
+
+export interface LegacyRefreshJob {
+  kind: "preview" | "commit";
+  state: "running" | "done" | "failed";
+  report: LegacyRefreshReport | null;
+  error: string | null;
+}
+
+/** A page of the Vehicles screen's near matches (GET /vehicles/near-matches). */
+export interface VehicleNearMatchPage {
+  groups: VehicleNearMatchGroup[];
+  total: number;
+  total_same: number;
+  total_similar: number;
+}
+
 /** "station" sends each bill to another terminal, a print station, which prints it on its own printer. */
 export type PrinterConnection = "browser" | "bridge_lan" | "bridge_usb" | "webusb" | "bluetooth" | "station";
 export type PrinterEncoding = "ascii" | "cp437" | "cp858";

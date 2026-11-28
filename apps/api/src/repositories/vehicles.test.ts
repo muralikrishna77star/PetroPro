@@ -58,10 +58,15 @@ test("near matches find the same plate keyed differently and one-character typos
   const spaced = bill("MH12 QQ 7777");
   assert.equal(spaced.bill.vehicle_no, "MH12 QQ 7777", "an exact match wins over the cleaned-up one");
 
-  const group = vehiclesRepo.nearMatches().find((g) => g.vehicles.some((v) => v.vehicle_no === "MH12QQ7777"));
-  assert.ok(group);
-  assert.equal(group.kind, "similar");
-  assert.deepEqual(group.vehicles.map((v) => v.vehicle_no).sort(), ["MH12 QQ 7777", "MH12QQ7777", "MH12QQ7771", "MH12QQ7O77"].sort());
+  const groups = vehiclesRepo.nearMatches().groups.filter((g) => g.vehicles.some((v) => v.vehicle_no === "MH12QQ7777"));
+  const numbers = (kind: string) =>
+    groups.filter((g) => g.kind === kind).map((g) => g.vehicles.map((v) => v.vehicle_no).sort().join(" + "));
+  assert.deepEqual(numbers("same"), ["MH12 QQ 7777 + MH12QQ7777"]);
+  // One-character neighbours come as separate pairs, each with both spellings of the kept number.
+  assert.deepEqual(numbers("similar").sort(), [
+    "MH12 QQ 7777 + MH12QQ7771 + MH12QQ7777",
+    "MH12 QQ 7777 + MH12QQ7777 + MH12QQ7O77",
+  ]);
 
   const result = vehiclesRepo.merge("MH12QQ7777", ["MH12 QQ 7777", "MH12QQ7771", "MH12QQ7O77"]);
   assert.equal(result.bills, 2);
@@ -69,13 +74,15 @@ test("near matches find the same plate keyed differently and one-character typos
     assert.equal((db.prepare("SELECT vehicle_no FROM bills WHERE bill_no = ?").get(billNo) as { vehicle_no: string }).vehicle_no, "MH12QQ7777");
   }
   assert.equal(vehiclesRepo.get("MH12QQ7771"), undefined);
-  assert.ok(!vehiclesRepo.nearMatches().some((g) => g.vehicles.some((v) => v.vehicle_no === "MH12QQ7777")));
+  assert.ok(!vehiclesRepo.nearMatches().groups.some((g) => g.vehicles.some((v) => v.vehicle_no === "MH12QQ7777")));
+  // The merged numbers now resolve to the kept vehicle, so a later bill or import lands on it.
+  assert.equal(vehiclesRepo.resolve("MH12QQ7771")?.vehicle_no, "MH12QQ7777");
 });
 
 test("numbers marked as different vehicles stop being suggested", () => {
   vehiclesRepo.create({ vehicle_no: "DL01AA1001", customer_code: "FLEET", fleet_card: null });
   vehiclesRepo.create({ vehicle_no: "DL01AA1002", customer_code: "FLEET", fleet_card: null });
-  const has = () => vehiclesRepo.nearMatches().some((g) => g.vehicles.some((v) => v.vehicle_no === "DL01AA1001"));
+  const has = () => vehiclesRepo.nearMatches().groups.some((g) => g.vehicles.some((v) => v.vehicle_no === "DL01AA1001"));
   assert.equal(has(), true);
   vehiclesRepo.markDistinct(["DL01AA1001", "DL01AA1002"]);
   assert.equal(has(), false);
@@ -85,4 +92,30 @@ test("merge refuses unknown numbers and changes nothing", () => {
   assert.throws(() => vehiclesRepo.merge("DL01AA1001", ["NOPE123"]), /not found/);
   assert.throws(() => vehiclesRepo.merge("DL01AA1001", ["DL01AA1001"]), /at least one/);
   assert.ok(vehiclesRepo.get("DL01AA1001"));
+});
+
+test("sequential fleet plates come as separate pairs, not one chained group, and pages are capped", () => {
+  for (const n of ["3001", "3002", "3003", "3004"]) vehiclesRepo.create({ vehicle_no: `GJ05FL${n}`, customer_code: null, fleet_card: null });
+  const page = vehiclesRepo.nearMatches({ kind: "similar", limit: 2 });
+  assert.equal(page.groups.length, 2);
+  const fleet = vehiclesRepo.nearMatches({ kind: "similar", limit: 200 }).groups.filter((g) => g.vehicles[0].vehicle_no.startsWith("GJ05FL"));
+  assert.equal(fleet.length, 6, "every pair of the four plates, each on its own");
+  assert.ok(fleet.every((g) => g.vehicles.length === 2));
+});
+
+test("merge all same-number groups keeps the busiest number and leaves owner conflicts alone", () => {
+  db.prepare("INSERT INTO vehicles (vehicle_no, customer_code) VALUES ('RJ14 CC 2020', NULL)").run();
+  vehiclesRepo.create({ vehicle_no: "RJ14CC2020", customer_code: "FLEET", fleet_card: null });
+  const busy = bill("RJ14 CC 2020");
+  db.prepare("INSERT INTO vehicles (vehicle_no, customer_code) VALUES ('UP32 DD 3030', 'FLEET')").run();
+  vehiclesRepo.create({ vehicle_no: "UP32DD3030", customer_code: "OTHER", fleet_card: null });
+
+  const result = vehiclesRepo.mergeAllSame();
+  assert.ok(result.groups >= 1);
+  assert.equal(result.skipped_owner_conflicts, 1);
+  // The spaced number had the bill, so it's kept; it takes the owner from the one folded in.
+  assert.equal(vehiclesRepo.get("RJ14 CC 2020")?.customer_code, "FLEET");
+  assert.equal(vehiclesRepo.get("RJ14CC2020"), undefined);
+  assert.equal((db.prepare("SELECT vehicle_no FROM bills WHERE bill_no = ?").get(busy.bill.bill_no) as { vehicle_no: string }).vehicle_no, "RJ14 CC 2020");
+  assert.ok(vehiclesRepo.get("UP32 DD 3030") && vehiclesRepo.get("UP32DD3030"), "two owners: left for a person");
 });

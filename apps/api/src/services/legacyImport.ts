@@ -2,7 +2,7 @@ import type { LegacyImportKind, LegacyImportReport, LegacyImportSkip } from "@pe
 import { db } from "../db/client.js";
 import { parseDbf, type DbfRow } from "../dbf/reader.js";
 import { businessDateRepo } from "../repositories/businessDate.js";
-import { vehiclesRepo } from "../repositories/vehicles.js";
+import { vehiclesRepo, vehicleKey } from "../repositories/vehicles.js";
 import { auditLogsRepo } from "../repositories/auditLogs.js";
 import { createBackup } from "./backup.js";
 
@@ -130,7 +130,7 @@ function countKeys(keys: string[]): Map<string, number> {
   return counts;
 }
 
-interface Analysis {
+export interface Analysis {
   report: LegacyImportReport;
   apply: () => void;
 }
@@ -261,7 +261,11 @@ function analyzeSales(report: LegacyImportReport, rows: DbfRow[], fields: Set<st
 
     const btime = str(first, "BTIME");
     const date = `${str(first, "BILL_DATE")} ${/^\d{2}:\d{2}:\d{2}$/.test(btime) ? btime : "00:00:00"}`;
-    const vehicle = str(first, "VEH_NO") || null;
+    // The number as PetroPro stores it: the vehicle on file (however Petbill spaced it, or the one
+    // it was merged into), or the cleaned-up number a new vehicle is added under. Bills must point
+    // at a vehicle in the master, and the duplicate check compares stored numbers.
+    const rawVehicle = str(first, "VEH_NO");
+    const vehicle = rawVehicle ? (vehiclesRepo.resolve(rawVehicle)?.vehicle_no ?? vehicleKey(rawVehicle)) : null;
     const key = billKey(
       date,
       vehicle,
@@ -275,7 +279,7 @@ function analyzeSales(report: LegacyImportReport, rows: DbfRow[], fields: Set<st
 
     const user = str(first, "USER_ID") || null;
     if (user && !users.has(user)) unknownUsers++;
-    if (vehicle && !vehiclesRepo.get(vehicle)) newVehicles.add(vehicle);
+    if (vehicle && !vehiclesRepo.resolve(vehicle)) newVehicles.add(vehicle);
     bills.push({
       date,
       status: str(first, "STATUS"),
@@ -309,7 +313,7 @@ function analyzeSales(report: LegacyImportReport, rows: DbfRow[], fields: Set<st
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       for (const bill of bills) {
-        if (bill.vehicle) vehiclesRepo.findOrCreate(bill.vehicle);
+        if (bill.vehicle) vehiclesRepo.findOrCreate(bill.vehicle, bill.customer);
         // STATUS is the bill type ('C' cash, 'R' credit, 'K' kerosene), each with its own BILL_NO
         // counter. In the real files every 'R' row has a customer and no 'C' row does.
         const result = insertBill.run(
@@ -633,7 +637,10 @@ function analyzeMileage(report: LegacyImportReport, rows: DbfRow[], period: Lega
       skips.add("Readings for bills not in PetroPro. Import that month's sales first", label);
       continue;
     }
-    const candidates = sameNumber.filter((b) => (b.vehicle_no ?? "").toUpperCase() === vehicle.toUpperCase());
+    const onFile = vehiclesRepo.resolve(vehicle)?.vehicle_no;
+    const candidates = sameNumber.filter(
+      (b) => (onFile !== undefined && b.vehicle_no === onFile) || vehicleKey(b.vehicle_no ?? "") === vehicleKey(vehicle),
+    );
     if (candidates.length === 0) {
       skips.add("Readings whose vehicle differs from the bill's", label);
       continue;
@@ -684,7 +691,9 @@ function analyzeMileage(report: LegacyImportReport, rows: DbfRow[], period: Lega
   };
 }
 
-function analyze(filename: string, content: Buffer): Analysis {
+/** What a file would import and, via `apply`, the writes themselves. Reads the database as it is
+ *  at the time of the call — services/legacyRefresh.ts runs it after clearing a period. */
+export function analyze(filename: string, content: Buffer): Analysis {
   const period = parseLegacyFilename(filename);
   const report = blankReport(filename, period);
   const noop = { report, apply: () => undefined };

@@ -11,7 +11,7 @@ export default async function settingsRoutes(fastify: FastifyInstance) {
 
   fastify.put<{ Body: Partial<Settings> }>(
     "/settings",
-    { preHandler: fastify.requireRole("super_admin") },
+    { preHandler: fastify.requireRole("super_admin", "owner") },
     async (request, reply) => {
       const body = request.body ?? {};
       for (const [key, value] of Object.entries(body)) {

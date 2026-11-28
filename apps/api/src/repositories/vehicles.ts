@@ -18,6 +18,14 @@ export interface NearMatchGroup {
   vehicles: VehicleWithUsage[];
 }
 
+export interface NearMatchPage {
+  groups: NearMatchGroup[];
+  /** Groups of the chosen kind (or all), before paging. */
+  total: number;
+  total_same: number;
+  total_similar: number;
+}
+
 export interface MergeResult {
   kept: string;
   merged: string[];
@@ -73,11 +81,129 @@ function backfillKeys(): void {
   for (const row of rows) update.run(vehicleKey(row.vehicle_no), row.vehicle_no);
 }
 
+function vehiclesWithUsage(): VehicleWithUsage[] {
+  return db
+    .prepare(
+      `SELECT v.vehicle_no, v.customer_code, v.fleet_card,
+              COUNT(b.bill_no) AS bill_count, MAX(b.bill_date) AS last_bill_date
+         FROM vehicles v LEFT JOIN bills b ON b.vehicle_no = v.vehicle_no
+        GROUP BY v.vehicle_no`,
+    )
+    .all() as unknown as VehicleWithUsage[];
+}
+
+/** Every vehicle by cleaned-up number; within each, busiest first, then the one with an owner,
+ *  then the one already written without spaces — so the first is the one to keep. */
+function byCleanNumber(vehicles: VehicleWithUsage[]): Map<string, VehicleWithUsage[]> {
+  const byKey = new Map<string, VehicleWithUsage[]>();
+  for (const v of vehicles) {
+    const key = vehicleKey(v.vehicle_no);
+    if (key.length >= 2) byKey.set(key, [...(byKey.get(key) ?? []), v]);
+  }
+  const spaced = (v: VehicleWithUsage) => Number(v.vehicle_no !== vehicleKey(v.vehicle_no));
+  for (const list of byKey.values()) {
+    list.sort(
+      (a, b) =>
+        b.bill_count - a.bill_count || Number(Boolean(b.customer_code)) - Number(Boolean(a.customer_code)) || spaced(a) - spaced(b),
+    );
+  }
+  return byKey;
+}
+
+function sameGroups(): VehicleWithUsage[][] {
+  return [...byCleanNumber(vehiclesWithUsage()).values()].filter((list) => list.length > 1);
+}
+
+/** The writes behind a merge, for a caller that holds the transaction. */
+function foldInto(keep: string, merge: string[]): MergeResult {
+  const kept = vehiclesRepo.get(keep);
+  if (!kept) throw new Error(`Vehicle ${keep} not found`);
+  const others = [...new Set(merge)].filter((no) => no !== keep);
+  if (others.length === 0) throw new Error("Choose at least one other vehicle number to merge");
+  const merged = others.map((no) => {
+    const vehicle = vehiclesRepo.get(no);
+    if (!vehicle) throw new Error(`Vehicle ${no} not found`);
+    return vehicle;
+  });
+
+  const result: MergeResult = { kept: keep, merged: others, bills: 0, pending_transactions: 0, mileage_entries: 0, orders: 0 };
+  const owner = kept.customer_code ?? merged.find((v) => v.customer_code)?.customer_code ?? null;
+  const card = kept.fleet_card ?? merged.find((v) => v.fleet_card)?.fleet_card ?? null;
+  db.prepare("UPDATE vehicles SET customer_code = ?, fleet_card = ? WHERE vehicle_no = ?").run(owner, card, keep);
+  for (const no of others) {
+    result.bills += Number(db.prepare("UPDATE bills SET vehicle_no = ? WHERE vehicle_no = ?").run(keep, no).changes);
+    result.pending_transactions += Number(
+      db.prepare("UPDATE pending_transactions SET vehicle_no = ? WHERE vehicle_no = ?").run(keep, no).changes,
+    );
+    result.mileage_entries += Number(db.prepare("UPDATE mileage_log SET vehicle_no = ? WHERE vehicle_no = ?").run(keep, no).changes);
+    result.orders += Number(db.prepare("UPDATE orders SET vehicle_no = ? WHERE vehicle_no = ?").run(keep, no).changes);
+    db.prepare("UPDATE fleet_cards SET vehicle_no = ? WHERE vehicle_no = ?").run(keep, no);
+    // Remember the old number, and move any older aliases of it along, so it resolves to `keep`.
+    db.prepare("UPDATE vehicle_aliases SET vehicle_no = ? WHERE vehicle_no = ?").run(keep, no);
+    if (vehicleKey(no) !== vehicleKey(keep)) {
+      db.prepare(
+        "INSERT INTO vehicle_aliases (alias_key, vehicle_no) VALUES (?, ?) ON CONFLICT(alias_key) DO UPDATE SET vehicle_no = excluded.vehicle_no",
+      ).run(vehicleKey(no), keep);
+    }
+    db.prepare("DELETE FROM vehicles WHERE vehicle_no = ?").run(no);
+  }
+  return result;
+}
+
 export const vehiclesRepo = {
   list(): Vehicle[] {
     return db
       .prepare("SELECT vehicle_no, customer_code, fleet_card FROM vehicles ORDER BY vehicle_no")
       .all() as unknown as Vehicle[];
+  },
+
+  /** The vehicle box's suggestions: numbers starting with what's typed (spaces and hyphens
+   *  ignored) first, then ones containing it, optionally only one customer's. The full master is
+   *  far too big (100,000+ numbers) to send to a tablet. */
+  search(options: { q?: string; customerCode?: string | null; limit?: number }): { vehicles: Vehicle[]; total: number } {
+    backfillKeys();
+    const key = vehicleKey(options.q ?? "");
+    const where: string[] = [];
+    const params: (string | number)[] = [];
+    if (options.customerCode) {
+      where.push("customer_code = ?");
+      params.push(options.customerCode);
+    }
+    if (key) {
+      where.push("instr(vehicle_key, ?) > 0");
+      params.push(key);
+    }
+    const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const limit = Math.min(Math.max(1, options.limit ?? 50), 500);
+    const vehicles = db
+      .prepare(
+        `SELECT vehicle_no, customer_code, fleet_card FROM vehicles ${clause}
+          ORDER BY ${key ? "instr(vehicle_key, ?) = 1 DESC," : ""} vehicle_no LIMIT ?`,
+      )
+      .all(...params, ...(key ? [key] : []), limit) as unknown as Vehicle[];
+    const total = (db.prepare(`SELECT COUNT(*) AS n FROM vehicles ${clause}`).get(...params) as { n: number }).n;
+    return { vehicles, total };
+  },
+
+  /** For a number as typed: the vehicle on file it means (see resolve), and if there's none, up
+   *  to three on file one character away — Billing's "Did you mean". */
+  lookup(typed: string): { match: Vehicle | null; similar: Vehicle[] } {
+    const match = vehiclesRepo.resolve(typed) ?? null;
+    if (match) return { match, similar: [] };
+    const key = confusableKey(vehicleKey(typed));
+    if (key.length < 6) return { match: null, similar: [] };
+    backfillKeys();
+    const candidates = db
+      .prepare(
+        `SELECT vehicle_no, customer_code, fleet_card, vehicle_key FROM vehicles
+          WHERE length(vehicle_key) BETWEEN ? AND ?`,
+      )
+      .all(key.length - 1, key.length + 1) as unknown as (Vehicle & { vehicle_key: string })[];
+    const similar = candidates
+      .filter((v) => oneEditApart(confusableKey(v.vehicle_key ?? vehicleKey(v.vehicle_no)), key))
+      .slice(0, 3)
+      .map(({ vehicle_no, customer_code, fleet_card }) => ({ vehicle_no, customer_code, fleet_card }));
+    return { match: null, similar };
   },
 
   listByCustomer(customerCode: string): Vehicle[] {
@@ -93,19 +219,25 @@ export const vehiclesRepo = {
   },
 
   /** The vehicle on file for a number as typed: an exact match first, otherwise the one that
-   *  differs only in spaces, hyphens or case. */
+   *  differs only in spaces, hyphens or case, otherwise the vehicle it was merged into. */
   resolve(vehicleNo: string): Vehicle | undefined {
     const typed = vehicleNo.trim();
     if (!typed) return undefined;
     const exact = vehiclesRepo.get(typed);
     if (exact) return exact;
     backfillKeys();
-    return db
+    const key = vehicleKey(typed);
+    const byKey = db
       .prepare(
         `SELECT vehicle_no, customer_code, fleet_card FROM vehicles WHERE vehicle_key = ?
           ORDER BY customer_code IS NULL, vehicle_no LIMIT 1`,
       )
-      .get(vehicleKey(typed)) as Vehicle | undefined;
+      .get(key) as Vehicle | undefined;
+    if (byKey) return byKey;
+    const alias = db.prepare("SELECT vehicle_no FROM vehicle_aliases WHERE alias_key = ?").get(key) as
+      | { vehicle_no: string }
+      | undefined;
+    return alias ? vehiclesRepo.get(alias.vehicle_no) : undefined;
   },
 
   create(input: Vehicle): Vehicle {
@@ -136,63 +268,58 @@ export const vehiclesRepo = {
   },
 
   /** Vehicle numbers that look like the same vehicle keyed in different ways, for the Vehicles
-   *  screen's merge tool. Pairs confirmed as different vehicles (markDistinct) are left out. */
-  nearMatches(): NearMatchGroup[] {
-    const vehicles = db
-      .prepare(
-        `SELECT v.vehicle_no, v.customer_code, v.fleet_card,
-                COUNT(b.bill_no) AS bill_count, MAX(b.bill_date) AS last_bill_date
-           FROM vehicles v LEFT JOIN bills b ON b.vehicle_no = v.vehicle_no
-          GROUP BY v.vehicle_no`,
-      )
-      .all() as unknown as VehicleWithUsage[];
-    const keys = vehicles.map((v) => vehicleKey(v.vehicle_no));
-    const loose = keys.map(confusableKey);
+   *  screen's merge tool, busiest first. "same" groups are every number with one cleaned-up form;
+   *  "similar" ones are pairs of numbers one character apart — kept as pairs, since chaining them
+   *  would sweep a fleet's sequential plates (…1234, …1235, …1236) into one group. Pairs confirmed
+   *  as different vehicles (markDistinct) are left out.
+   *
+   *  Finding one-character neighbours among 100,000+ plates uses a deletion index: two keys one
+   *  edit apart always share a key with one character removed, so only those are compared. */
+  nearMatches(options: { kind?: "same" | "similar"; limit?: number; offset?: number } = {}): NearMatchPage {
+    const byKey = byCleanNumber(vehiclesWithUsage());
+    const bills = (list: VehicleWithUsage[]) => list.reduce((sum, v) => sum + v.bill_count, 0);
+    const byBills = (a: VehicleWithUsage, b: VehicleWithUsage) => b.bill_count - a.bill_count;
+
+    const same: NearMatchGroup[] = [...byKey.values()]
+      .filter((list) => list.length > 1)
+      .map((list) => ({ kind: "same" as const, vehicles: list }));
+
     const dismissed = distinctPairs();
-
-    // Union-find over vehicles that match one another.
-    const parent = vehicles.map((_, i) => i);
-    const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
-    const sameOnly = new Map<number, boolean>();
-    const join = (i: number, j: number, same: boolean) => {
-      const [ri, rj] = [find(i), find(j)];
-      const groupSame = (sameOnly.get(ri) ?? true) && (sameOnly.get(rj) ?? true) && same;
-      parent[ri] = rj;
-      sameOnly.set(rj, groupSame);
-    };
-
-    // Compare only vehicles sharing the first four characters (state + district on Indian plates)
-    // — keeps this quick on thousands of vehicles. Very short numbers are too ambiguous to compare.
-    const buckets = new Map<string, number[]>();
+    const keys = [...byKey.keys()].filter((k) => k.length >= 6);
+    const loose = keys.map(confusableKey);
+    const index = new Map<string, number[]>();
     loose.forEach((key, i) => {
-      if (key.length < 4) return;
-      const bucket = buckets.get(key.slice(0, 4)) ?? [];
-      bucket.push(i);
-      buckets.set(key.slice(0, 4), bucket);
+      const variants = new Set([key]);
+      for (let c = 0; c < key.length; c++) variants.add(key.slice(0, c) + key.slice(c + 1));
+      for (const variant of variants) {
+        const list = index.get(variant);
+        if (list) list.push(i);
+        else index.set(variant, [i]);
+      }
     });
-    for (const members of buckets.values()) {
+    const pairs = new Set<string>();
+    const similar: NearMatchGroup[] = [];
+    for (const members of index.values()) {
       for (let x = 0; x < members.length; x++) {
         for (let y = x + 1; y < members.length; y++) {
-          const [i, j] = [members[x], members[y]];
-          if (dismissed.has(pairId(keys[i], keys[j]))) continue;
-          if (keys[i] === keys[j]) join(i, j, true);
-          else if (loose[i].length >= 6 && oneEditApart(loose[i], loose[j])) join(i, j, false);
+          const [i, j] = members[x] < members[y] ? [members[x], members[y]] : [members[y], members[x]];
+          const id = `${i}|${j}`;
+          if (pairs.has(id)) continue;
+          pairs.add(id);
+          if (dismissed.has(pairId(keys[i], keys[j])) || !oneEditApart(loose[i], loose[j])) continue;
+          similar.push({
+            kind: "similar",
+            vehicles: [...(byKey.get(keys[i]) ?? []), ...(byKey.get(keys[j]) ?? [])].sort(byBills),
+          });
         }
       }
     }
 
-    const groups = new Map<number, VehicleWithUsage[]>();
-    vehicles.forEach((v, i) => {
-      const root = find(i);
-      groups.set(root, [...(groups.get(root) ?? []), v]);
-    });
-    return [...groups.entries()]
-      .filter(([, members]) => members.length > 1)
-      .map(([root, members]) => ({
-        kind: (sameOnly.get(root) ?? true) ? ("same" as const) : ("similar" as const),
-        vehicles: members.sort((a, b) => b.bill_count - a.bill_count),
-      }))
-      .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "same" ? -1 : 1));
+    const ranked = (groups: NearMatchGroup[]) => groups.sort((a, b) => bills(b.vehicles) - bills(a.vehicles));
+    const chosen = options.kind === "similar" ? ranked(similar) : options.kind === "same" ? ranked(same) : [...ranked(same), ...ranked(similar)];
+    const offset = Math.max(0, options.offset ?? 0);
+    const limit = Math.min(Math.max(1, options.limit ?? 50), 200);
+    return { groups: chosen.slice(offset, offset + limit), total: chosen.length, total_same: same.length, total_similar: similar.length };
   },
 
   /** Records that these numbers are genuinely different vehicles, so the merge tool stops
@@ -213,37 +340,42 @@ export const vehiclesRepo = {
    *  the master. The kept vehicle takes an owner/fleet card from a merged one only if it had none.
    *  One transaction — it all happens or none of it does. */
   merge(keep: string, merge: string[]): MergeResult {
-    const kept = vehiclesRepo.get(keep);
-    if (!kept) throw new Error(`Vehicle ${keep} not found`);
-    const others = [...new Set(merge)].filter((no) => no !== keep);
-    if (others.length === 0) throw new Error("Choose at least one other vehicle number to merge");
-    const merged = others.map((no) => {
-      const vehicle = vehiclesRepo.get(no);
-      if (!vehicle) throw new Error(`Vehicle ${no} not found`);
-      return vehicle;
-    });
-
-    const result: MergeResult = { kept: keep, merged: others, bills: 0, pending_transactions: 0, mileage_entries: 0, orders: 0 };
     db.exec("BEGIN");
     try {
-      const owner = kept.customer_code ?? merged.find((v) => v.customer_code)?.customer_code ?? null;
-      const card = kept.fleet_card ?? merged.find((v) => v.fleet_card)?.fleet_card ?? null;
-      db.prepare("UPDATE vehicles SET customer_code = ?, fleet_card = ? WHERE vehicle_no = ?").run(owner, card, keep);
-      for (const no of others) {
-        result.bills += Number(db.prepare("UPDATE bills SET vehicle_no = ? WHERE vehicle_no = ?").run(keep, no).changes);
-        result.pending_transactions += Number(
-          db.prepare("UPDATE pending_transactions SET vehicle_no = ? WHERE vehicle_no = ?").run(keep, no).changes,
-        );
-        result.mileage_entries += Number(db.prepare("UPDATE mileage_log SET vehicle_no = ? WHERE vehicle_no = ?").run(keep, no).changes);
-        result.orders += Number(db.prepare("UPDATE orders SET vehicle_no = ? WHERE vehicle_no = ?").run(keep, no).changes);
-        db.prepare("UPDATE fleet_cards SET vehicle_no = ? WHERE vehicle_no = ?").run(keep, no);
-        db.prepare("DELETE FROM vehicles WHERE vehicle_no = ?").run(no);
+      const result = foldInto(keep, merge);
+      db.exec("COMMIT");
+      return result;
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+  },
+
+  /** Merges every "same" group (one plate keyed with different spacing or case) into its number
+   *  with the most bills, in one transaction. A group whose numbers sit on different customers'
+   *  accounts is left for a person to decide. */
+  mergeAllSame(): { groups: number; vehicles: number; bills: number; skipped_owner_conflicts: number } {
+    const groups = sameGroups();
+    const totals = { groups: 0, vehicles: 0, bills: 0, skipped_owner_conflicts: 0 };
+    db.exec("BEGIN");
+    try {
+      for (const list of groups) {
+        const owners = new Set(list.map((v) => v.customer_code).filter(Boolean));
+        if (owners.size > 1) {
+          totals.skipped_owner_conflicts++;
+          continue;
+        }
+        const [keep, ...rest] = list;
+        const result = foldInto(keep.vehicle_no, rest.map((v) => v.vehicle_no));
+        totals.groups++;
+        totals.vehicles += rest.length;
+        totals.bills += result.bills;
       }
       db.exec("COMMIT");
     } catch (err) {
       db.exec("ROLLBACK");
       throw err;
     }
-    return result;
+    return totals;
   },
 };

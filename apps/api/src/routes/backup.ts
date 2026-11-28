@@ -4,13 +4,13 @@ import { createBackup, getBackupPath, listBackups, restoreBackup } from "../serv
 import { auditLogsRepo } from "../repositories/auditLogs.js";
 
 export default async function backupRoutes(fastify: FastifyInstance) {
-  fastify.get("/backup", { preHandler: fastify.requireRole("super_admin") }, async () => listBackups());
+  fastify.get("/backup", { preHandler: fastify.requireRole("super_admin", "owner") }, async () => listBackups());
 
   // Gets a copy of a backup off the server — the only way to survive losing the server disk
   // itself, since createBackup()/restoreBackup() otherwise never leave the backups/ folder.
   fastify.get<{ Params: { filename: string } }>(
     "/backup/:filename/download",
-    { preHandler: fastify.requireRole("super_admin") },
+    { preHandler: fastify.requireRole("super_admin", "owner") },
     async (request, reply) => {
       try {
         const filePath = getBackupPath(request.params.filename);
@@ -26,7 +26,7 @@ export default async function backupRoutes(fastify: FastifyInstance) {
 
   fastify.post(
     "/backup",
-    { preHandler: fastify.requireRole("super_admin") },
+    { preHandler: fastify.requireRole("super_admin", "owner") },
     async (request, reply) => {
       const backup = createBackup();
       auditLogsRepo.record({
@@ -43,7 +43,7 @@ export default async function backupRoutes(fastify: FastifyInstance) {
   // confirm flag rather than relying on the UI alone to gate this.
   fastify.post<{ Body: { filename: string; confirm: boolean } }>(
     "/backup/restore",
-    { preHandler: fastify.requireRole("super_admin") },
+    { preHandler: fastify.requireRole("super_admin", "owner") },
     async (request, reply) => {
       const { filename, confirm } = request.body ?? {};
       if (!filename || !confirm) {

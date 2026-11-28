@@ -452,8 +452,21 @@ export function applySchema(db: DatabaseSync): void {
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_vehicles_key ON vehicles(vehicle_key);
     CREATE INDEX IF NOT EXISTS idx_vehicles_customer ON vehicles(customer_code);
+    -- Lookups by vehicle (merging, near matches, mileage) and by bill (lines, mileage, clearing a
+    -- period on refresh). The legacy data has 100,000+ vehicles and tens of thousands of bills.
+    CREATE INDEX IF NOT EXISTS idx_bills_vehicle ON bills(vehicle_no);
+    CREATE INDEX IF NOT EXISTS idx_bill_lines_bill ON bill_lines(bill_no);
+    CREATE INDEX IF NOT EXISTS idx_mileage_log_bill ON mileage_log(bill_no);
+    CREATE INDEX IF NOT EXISTS idx_mileage_log_vehicle ON mileage_log(vehicle_no);
+    CREATE INDEX IF NOT EXISTS idx_pending_transactions_vehicle ON pending_transactions(vehicle_no);
     -- Near-matching numbers someone confirmed are different vehicles (Vehicles screen), so the
     -- merge tool stops suggesting them. Keys as in vehicles.vehicle_key, key_a < key_b.
+    -- Numbers folded into another vehicle by a merge (keyed like vehicles.vehicle_key), so later
+    -- bills or legacy imports keyed with the old number land on the corrected vehicle.
+    CREATE TABLE IF NOT EXISTS vehicle_aliases (
+      alias_key TEXT PRIMARY KEY,
+      vehicle_no TEXT NOT NULL REFERENCES vehicles(vehicle_no)
+    );
     CREATE TABLE IF NOT EXISTS vehicle_distinct_pairs (
       key_a TEXT NOT NULL,
       key_b TEXT NOT NULL,

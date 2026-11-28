@@ -80,11 +80,11 @@ const NAV_GROUPS: NavGroup[] = [
     icon: Settings,
     items: [
       { href: "/close-day", label: "Close Day", roles: ["super_admin", "owner", "operator"] },
-      { href: "/users", label: "Users", roles: ["super_admin"] },
+      { href: "/users", label: "Users", roles: ["super_admin", "owner"] },
       { href: "/audit-logs", label: "Audit Logs", roles: ["super_admin", "owner"] },
       { href: "/settings", label: "Settings", roles: ["super_admin", "owner"] },
       { href: "/printer-settings", label: "Printer Settings", roles: ["super_admin", "owner"] },
-      { href: "/legacy-import", label: "Legacy Import", roles: ["super_admin"] },
+      { href: "/legacy-import", label: "Legacy Import", roles: ["super_admin", "owner"] },
       { href: "/technology", label: "Tech & Subscriptions", roles: ["super_admin"] },
     ],
   },

@@ -10,7 +10,7 @@ const ROLES: Role[] = ["super_admin", "owner", "operator", "field_operator"];
 const BILLING_ONLY_HINT = "For tablet and mobile cashiers: after signing in they see only the Billing screen.";
 
 export default function UsersPage() {
-  const session = useRequireSession(["super_admin"]);
+  const session = useRequireSession(["super_admin", "owner"]);
   const [users, setUsers] = useState<AppUser[]>([]);
   const [userId, setUserId] = useState("");
   const [name, setName] = useState("");
@@ -128,6 +128,8 @@ export default function UsersPage() {
   }
 
   if (!session) return null;
+  // Owners manage staff but not Super Admin accounts or the Super Admin role (the API enforces it).
+  const assignableRoles = session.role === "super_admin" ? ROLES : ROLES.filter((r) => r !== "super_admin");
 
   return (
     <div className="flex flex-1 flex-col">
@@ -161,7 +163,7 @@ export default function UsersPage() {
             value={role}
             onChange={(e) => setRole(e.target.value as Role)}
           >
-            {ROLES.map((r) => (
+            {assignableRoles.map((r) => (
               <option key={r} value={r}>
                 {r}
               </option>
@@ -225,7 +227,7 @@ export default function UsersPage() {
                           value={editRole}
                           onChange={(e) => setEditRole(e.target.value as Role)}
                         >
-                          {ROLES.map((r) => (
+                          {assignableRoles.map((r) => (
                             <option key={r} value={r}>
                               {r}
                             </option>
@@ -267,6 +269,9 @@ export default function UsersPage() {
                       </td>
                       <td className="py-2 pr-4">{u.created_at}</td>
                       <td className="py-2 pr-4">
+                        {session.role !== "super_admin" && u.role === "super_admin" ? (
+                          <span className="text-xs text-fg-muted">Managed by a Super Admin</span>
+                        ) : (
                         <div className="flex flex-wrap gap-2">
                           <button onClick={() => startEdit(u)} className="text-fg-muted underline">
                             Edit
@@ -288,6 +293,7 @@ export default function UsersPage() {
                             </button>
                           )}
                         </div>
+                        )}
                       </td>
                     </>
                   )}

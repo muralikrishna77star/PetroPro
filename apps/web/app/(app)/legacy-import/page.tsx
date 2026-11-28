@@ -5,6 +5,7 @@ import { api, ApiError } from "@/lib/api";
 import type { LegacyImportReport } from "@petropro/shared-types";
 import { useRequireSession } from "@/lib/useSession";
 import { Card } from "@/components/Card";
+import { LegacyFolderRefresh } from "@/components/LegacyFolderRefresh";
 
 const KIND_LABELS = { sales: "Sales", stock: "Stock", purchases: "Purchases", receipts: "Receipts", mileage: "Mileage" } as const;
 
@@ -31,7 +32,7 @@ function statusOf({ report, error }: Entry, salesInBatch: boolean): { text: stri
 }
 
 export default function LegacyImportPage() {
-  const session = useRequireSession(["super_admin"]);
+  const session = useRequireSession(["super_admin", "owner"]);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [working, setWorking] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
@@ -112,6 +113,8 @@ export default function LegacyImportPage() {
           <h1 className="text-xl font-semibold text-primary">Legacy Import</h1>
           <p className="text-sm text-fg-muted">Bring in old Petbill (FoxPro) sales, stock, purchase, receipt and mileage files.</p>
         </div>
+
+        <LegacyFolderRefresh token={token} />
 
         <Card color="teal" className="flex flex-col gap-3">
           <ul className="list-disc pl-5 text-sm text-fg-muted">

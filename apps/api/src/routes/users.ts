@@ -21,16 +21,26 @@ function revokeSessions(adminId: string, userId: string, reason: string): number
   return count;
 }
 
+/** Owners run the station and manage its staff, but Super Admin accounts and the Super Admin role
+ *  are off limits to them — otherwise an owner could promote themselves to the Technology page. */
+const SUPER_ADMIN_ONLY = "Only a Super Admin can manage Super Admin accounts";
+
+function ownerBlocked(actorRole: string, opts: { targetId?: string; role?: Role }): boolean {
+  if (actorRole === "super_admin") return false;
+  if (opts.role === "super_admin") return true;
+  return opts.targetId !== undefined && usersRepo.getById(opts.targetId)?.role === "super_admin";
+}
+
 function generateTempPassword(): string {
   return crypto.randomBytes(6).toString("hex");
 }
 
 export default async function userRoutes(fastify: FastifyInstance) {
-  fastify.get("/users", { preHandler: fastify.requireRole("super_admin") }, async () => usersRepo.list());
+  fastify.get("/users", { preHandler: fastify.requireRole("super_admin", "owner") }, async () => usersRepo.list());
 
   fastify.post<{ Body: { user_id: string; name: string; role: Role; password?: string; email?: string | null; billing_only?: boolean } }>(
     "/users",
-    { preHandler: fastify.requireRole("super_admin") },
+    { preHandler: fastify.requireRole("super_admin", "owner") },
     async (request, reply) => {
       const { user_id, name, role, password, email, billing_only } = request.body ?? {};
       if (billing_only === true && role !== "operator") return reply.code(400).send({ error: BILLING_ONLY_ROLE_ERROR });
@@ -40,6 +50,7 @@ export default async function userRoutes(fastify: FastifyInstance) {
       if (!ROLES.includes(role)) {
         return reply.code(400).send({ error: `role must be one of: ${ROLES.join(", ")}` });
       }
+      if (ownerBlocked(request.user.role, { role })) return reply.code(403).send({ error: SUPER_ADMIN_ONLY });
       if (usersRepo.getById(user_id)) {
         return reply.code(409).send({ error: `User ${user_id} already exists` });
       }
@@ -70,13 +81,16 @@ export default async function userRoutes(fastify: FastifyInstance) {
 
   fastify.put<{ Params: { id: string }; Body: { name: string; role: Role; email?: string | null; billing_only?: boolean } }>(
     "/users/:id",
-    { preHandler: fastify.requireRole("super_admin") },
+    { preHandler: fastify.requireRole("super_admin", "owner") },
     async (request, reply) => {
       const { name, role, email, billing_only } = request.body ?? {};
       if (billing_only === true && role !== "operator") return reply.code(400).send({ error: BILLING_ONLY_ROLE_ERROR });
       if (!name || !role) return reply.code(400).send({ error: "name and role are required" });
       if (!ROLES.includes(role)) {
         return reply.code(400).send({ error: `role must be one of: ${ROLES.join(", ")}` });
+      }
+      if (ownerBlocked(request.user.role, { targetId: request.params.id, role })) {
+        return reply.code(403).send({ error: SUPER_ADMIN_ONLY });
       }
       const normalizedEmail = email ? email.trim().toLowerCase() : null;
       if (normalizedEmail) {
@@ -117,8 +131,11 @@ export default async function userRoutes(fastify: FastifyInstance) {
   // sign-in asks for their password), e.g. after they replace a lost Google account.
   fastify.delete<{ Params: { id: string } }>(
     "/users/:id/google-link",
-    { preHandler: fastify.requireRole("super_admin") },
+    { preHandler: fastify.requireRole("super_admin", "owner") },
     async (request, reply) => {
+      if (ownerBlocked(request.user.role, { targetId: request.params.id })) {
+        return reply.code(403).send({ error: SUPER_ADMIN_ONLY });
+      }
       if (!usersRepo.getById(request.params.id)) return reply.code(404).send({ error: "User not found" });
       if (!usersRepo.unlinkGoogle(request.params.id)) {
         return reply.code(404).send({ error: "No Google account is linked to this user" });
@@ -136,8 +153,11 @@ export default async function userRoutes(fastify: FastifyInstance) {
 
   fastify.post<{ Params: { id: string } }>(
     "/users/:id/deactivate",
-    { preHandler: fastify.requireRole("super_admin") },
+    { preHandler: fastify.requireRole("super_admin", "owner") },
     async (request, reply) => {
+      if (ownerBlocked(request.user.role, { targetId: request.params.id })) {
+        return reply.code(403).send({ error: SUPER_ADMIN_ONLY });
+      }
       if (request.params.id === request.user.sub) {
         return reply.code(400).send({ error: "You cannot deactivate your own account" });
       }
@@ -156,8 +176,11 @@ export default async function userRoutes(fastify: FastifyInstance) {
 
   fastify.post<{ Params: { id: string } }>(
     "/users/:id/reactivate",
-    { preHandler: fastify.requireRole("super_admin") },
+    { preHandler: fastify.requireRole("super_admin", "owner") },
     async (request, reply) => {
+      if (ownerBlocked(request.user.role, { targetId: request.params.id })) {
+        return reply.code(403).send({ error: SUPER_ADMIN_ONLY });
+      }
       const updated = usersRepo.setActive(request.params.id, true);
       if (!updated) return reply.code(404).send({ error: "User not found" });
       auditLogsRepo.record({
@@ -172,8 +195,11 @@ export default async function userRoutes(fastify: FastifyInstance) {
 
   fastify.post<{ Params: { id: string } }>(
     "/users/:id/reset-password",
-    { preHandler: fastify.requireRole("super_admin") },
+    { preHandler: fastify.requireRole("super_admin", "owner") },
     async (request, reply) => {
+      if (ownerBlocked(request.user.role, { targetId: request.params.id })) {
+        return reply.code(403).send({ error: SUPER_ADMIN_ONLY });
+      }
       if (!usersRepo.getById(request.params.id)) {
         return reply.code(404).send({ error: "User not found" });
       }

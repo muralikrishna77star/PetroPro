@@ -365,7 +365,7 @@ test("not configured: both routes answer 501", async () => {
   }
 });
 
-test("admin: the link shows as a flag only, changing the email drops it, and unlinking is super admin only", async () => {
+test("admin: the link shows as a flag only, changing the email drops it, and an owner can't unlink a Super Admin", async () => {
   const call = (method: "GET" | "PUT" | "DELETE", url: string, token: string, payload?: object) =>
     app.inject({ method, url, headers: { authorization: `Bearer ${token}` }, payload });
 
@@ -375,7 +375,7 @@ test("admin: the link shows as a flag only, changing the email drops it, and unl
   assert.equal(cash1.google_sub, undefined);
   assert.doesNotMatch(JSON.stringify(listed), /google-1|\$2[aby]\$/);
 
-  assert.equal((await call("DELETE", "/users/cash1/google-link", ownerToken)).statusCode, 403);
+  assert.equal((await call("DELETE", "/users/boss/google-link", ownerToken)).statusCode, 403);
   assert.equal((await app.inject({ method: "DELETE", url: "/users/cash1/google-link" })).statusCode, 401);
 
   // Saving the same email keeps the link. The response never carries the Google id.

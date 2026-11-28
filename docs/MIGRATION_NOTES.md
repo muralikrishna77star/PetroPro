@@ -158,21 +158,29 @@ months freshly imported *in the current run* — a month already imported by a p
 mileage (re-)matched on a later run even if `MAGE25.DBF` changes. Fine for a one-off migration
 run start-to-finish, worth revisiting if this ever becomes a recurring incremental job.
 
-## Passwords are NOT migrated
+## Passwords
 
-`USERTAB.PWD` holds a legacy value (observed as short plaintext-looking numeric strings, e.g.
-`"141411"`) — it is **not** a bcrypt hash and cannot be imported as one. Every migrated user
-instead gets the same temporary password (`changeme123`, set in `import.ts`) and must have it
-reset before real use. This is a deliberate security decision, not an oversight — do not "fix" it
-by trying to convert or reuse the legacy value.
+`USERTAB.PWD` holds each user's Petbill password as plain text (short numeric PINs). It is never
+stored as is.
+
+- The original master import (`dbf/import.ts`, `npm run import:legacy`) does **not** use it: every
+  user it creates gets the temporary password `changeme123`, to be reset before real use.
+- **Refresh from a Petbill folder** (Legacy Import screen, `services/legacyRefresh.ts`, added
+  2026-11-28 at the station's request) **does**: each USERTAB user's password becomes their Petbill
+  PIN, stored as a bcrypt hash like any PetroPro password, replacing whatever they used in PetroPro.
+  They become Operators; the person running the refresh keeps their role, and Super Admins keep
+  theirs if demoting them would leave no active Super Admin.
+
+Never write a real PIN into these docs, tests or logs.
 
 ## Role mapping is a judgment call
 
 `docs/DATA_DICTIONARY.md` documents `USERTAB.LEVEL`: 1 = admin/manager, 2 = cashier, with the
 legacy app hiding admin menu bars via `skip for member=2`. The real data in this repo's
 `legacy/Workarea/USERTAB.DBF` has **every user at LEVEL 0** — not 1. Since the only level the
-legacy app treats specially is 2 (per that `skip for member=2` check), the importer maps
-**LEVEL = 2 → `cashier`, everything else (0, 1, or any other value) → `admin`**. If your legacy
+legacy app treats specially is 2 (per that `skip for member=2` check), the original importer maps
+**LEVEL = 2 → `cashier`, everything else (0, 1, or any other value) → `admin`** (the folder refresh
+ignores LEVEL and makes everyone an Operator, see "Passwords" above). If your legacy
 data has real level-2 cashier accounts, they'll import correctly; if the actual FoxPro source used
 LEVEL differently, revisit `importUsers()` in `apps/api/src/dbf/import.ts`.
 

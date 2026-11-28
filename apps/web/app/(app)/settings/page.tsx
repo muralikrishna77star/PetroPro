@@ -27,15 +27,19 @@ export default function SettingsPage() {
           <>
             <TenantSection token={session.token} />
             <PumpsSection token={session.token} />
-            <OperationalFlagsSection token={session.token} editable={session.role === "super_admin"} />
+            <OperationalFlagsSection
+              token={session.token}
+              editable={session.role === "super_admin" || session.role === "owner"}
+            />
             <CommunicationSection
               token={session.token}
               editable={session.role === "super_admin" || session.role === "owner"}
             />
             <FinYearSection token={session.token} />
             <BulkTaxSection token={session.token} />
-            {session.role === "super_admin" && <BackupSection token={session.token} />}
-            {session.role === "super_admin" && <GoLiveResetSection token={session.token} />}
+            {/* Owners have every permission except the Technology page. */}
+            <BackupSection token={session.token} />
+            <GoLiveResetSection token={session.token} />
           </>
         )}
       </div>
