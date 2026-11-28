@@ -1,0 +1,49 @@
+name: Deploy API
+
+# Deploys apps/api to Fly (petropro-api) from GitHub, for when flyctl can't run on the counter
+# computer. Manual only: merging to master never deploys. Each run snapshots the live data volume
+# first and stops if that fails. Needs the repository secret FLY_API_TOKEN (a Fly deploy token for
+# petropro-api: fly.io → petropro-api → Tokens).
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "deploy" to deploy master to the live API'
+        required: true
+
+concurrency:
+  group: deploy-api
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event.inputs.confirm == 'deploy' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      FLY_APP: petropro-api
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: superfly/flyctl-actions/setup-flyctl@1.5
+
+      - name: Snapshot the live data volume
+        run: |
+          volume=$(flyctl volumes list -a "$FLY_APP" --json | jq -r '.[0].id')
+          test -n "$volume" && test "$volume" != "null"
+          flyctl volumes snapshots create "$volume" -a "$FLY_APP"
+          echo "Snapshot requested for $volume"
+
+      - name: Deploy
+        run: flyctl deploy --remote-only -a "$FLY_APP"
+
+      - name: Check the API answers
+        run: |
+          for i in 1 2 3 4 5 6; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" https://petropro-api.fly.dev/health || true)
+            echo "health: $code"
+            [ "$code" = "200" ] && exit 0
+            sleep 10
+          done
+          exit 1
