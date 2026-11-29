@@ -9,6 +9,7 @@ import { Combobox } from "@/components/ui/Combobox";
 import { PaymentQrPanel } from "@/components/PaymentQrPanel";
 import { printReferenceSlip } from "@/lib/printSlip";
 import { BillPrintActions } from "@/components/BillPrintActions";
+import { PaperStatus } from "@/components/PaperStatus";
 
 export default function CashierPage() {
   const session = useRequireSession(["super_admin", "owner", "operator"]);
@@ -93,6 +94,9 @@ export default function CashierPage() {
     <div className="flex flex-1 flex-col">
       <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col px-4 py-8">
       <h1 className="mb-6 text-xl font-semibold text-primary">Cashier — Pending Queue</h1>
+      <div className="mb-6 empty:hidden">
+        <PaperStatus token={session.token} />
+      </div>
 
       <ul className="mb-6 flex flex-col gap-2">
         {queue.length === 0 && <li className="text-sm text-fg-muted">No pending transactions.</li>}

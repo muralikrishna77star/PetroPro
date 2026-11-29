@@ -4,7 +4,7 @@ import { config } from "../config.js";
 import { auditLogsRepo } from "../repositories/auditLogs.js";
 import { billsRepo } from "../repositories/bills.js";
 import { DEFAULT_TERMINAL_SETTINGS, cleanTerminalSettings, printJobsRepo, printSettingsRepo, stationTestsRepo } from "../repositories/printing.js";
-import { previewPrint, PrintRefused, requestPrint, retryPrint, takeStationWork, testPrint } from "../services/printing.js";
+import { paperBytes, previewPrint, PrintRefused, requestPrint, retryPrint, takeStationWork, testPrint } from "../services/printing.js";
 import { buildBillReceipt } from "../services/receipt.js";
 import { renderReceiptPdf } from "../services/billReceiptPdf.js";
 
@@ -65,6 +65,27 @@ export default async function printingRoutes(fastify: FastifyInstance) {
       return testPrint(cleanTerminalSettings(request.body?.settings ?? {}, DEFAULT_TERMINAL_SETTINGS));
     } catch (err) {
       return reply.code(400).send({ error: (err as Error).message });
+    }
+  });
+
+  // Bytes for continuous dot-matrix paper: the outlet heading, "Prepare paper" and the calibration
+  // ruler. Cashiers need them at the start of a shift and after a jam. Nothing is written: no bill,
+  // no bill number, no stock or account. Unsaved settings, as Printer Settings tries them, are for
+  // admins only, like Test Print.
+  fastify.post<{ Body: { terminal_id?: string; settings?: Partial<TerminalPrinterSettings> } }>("/print/paper", staff, async (request, reply) => {
+    try {
+      let terminal: TerminalPrinterSettings;
+      if (request.body?.settings) {
+        if (request.user.role !== "super_admin" && request.user.role !== "owner") return reply.code(403).send({ error: "Only an admin can try unsaved settings" });
+        terminal = cleanTerminalSettings(request.body.settings, DEFAULT_TERMINAL_SETTINGS);
+      } else {
+        const id = terminalIdOf(request.body?.terminal_id);
+        if (!id) return reply.code(400).send({ error: "Unknown terminal" });
+        terminal = printSettingsRepo.getTerminal(id);
+      }
+      return paperBytes(terminal);
+    } catch (err) {
+      return reply.code(err instanceof PrintRefused ? 409 : 400).send({ error: (err as Error).message });
     }
   });
 
@@ -181,27 +202,42 @@ export default async function printingRoutes(fastify: FastifyInstance) {
     return test ?? reply.code(404).send({ error: "Test not found" });
   });
 
-  fastify.post<{ Params: { id: string }; Body: { terminal_id?: string; connection?: string } }>("/print-jobs/:id/retry", staff, async (request, reply) => {
+  fastify.post<{ Params: { id: string }; Body: { terminal_id?: string; connection?: string; confirm_not_printed?: boolean } }>("/print-jobs/:id/retry", staff, async (request, reply) => {
     const job = printJobsRepo.get(Number(request.params.id));
     if (!job) return reply.code(404).send({ error: "Print job not found" });
     try {
-      return retryPrint(
+      const confirmed = request.body?.confirm_not_printed === true;
+      const payload = retryPrint(
         job.id,
         terminalIdOf(request.body?.terminal_id),
         typeof request.body?.connection === "string" ? request.body.connection.slice(0, 20) : undefined,
         qrMinter(job.bill_no),
+        confirmed,
       );
+      if (confirmed && job.status === "uncertain") {
+        auditLogsRepo.record({ user_id: request.user.sub, action: "retry_uncertain_print", entity_type: "bill", entity_id: job.bill_no, details: { print_job: job.id } });
+      }
+      return payload;
     } catch (err) {
       if (err instanceof PrintRefused) return reply.code(409).send({ error: err.message });
       throw err;
     }
   });
 
-  fastify.patch<{ Params: { id: string }; Body: { status?: PrintJobStatus; error?: string } }>("/print-jobs/:id", staff, async (request, reply) => {
+  fastify.patch<{ Params: { id: string }; Body: { status?: PrintJobStatus; error?: string; not_printed?: boolean } }>("/print-jobs/:id", staff, async (request, reply) => {
     const job = printJobsRepo.get(Number(request.params.id));
     if (!job) return reply.code(404).send({ error: "Print job not found" });
     const status = request.body?.status;
-    if (status !== "sent" && status !== "failed") return reply.code(400).send({ error: "Status must be sent or failed" });
+    // The cashier saying a print dialog was cancelled or nothing came out.
+    if (request.body?.not_printed === true) {
+      if (status !== "failed") return reply.code(400).send({ error: "Not printed means failed" });
+      if (job.status !== "sent") return printJobsRepo.report(job.id, "failed", "Not printed, as the cashier confirmed");
+      const changed = printJobsRepo.markNotPrinted(job.id);
+      if (!changed) return reply.code(409).send({ error: "Only a print dialog's job, in its first 10 minutes, can be marked as not printed. Use Reprint for another copy." });
+      auditLogsRepo.record({ user_id: request.user.sub, action: "print_not_printed", entity_type: "bill", entity_id: job.bill_no, details: { print_job: job.id } });
+      return changed;
+    }
+    if (status !== "sent" && status !== "failed" && status !== "uncertain") return reply.code(400).send({ error: "Status must be sent, failed or uncertain" });
     return printJobsRepo.report(job.id, status, typeof request.body?.error === "string" ? request.body.error.slice(0, 300) : null);
   });
 }

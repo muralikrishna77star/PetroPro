@@ -1,4 +1,6 @@
-# Sends a file to a Windows printer byte for byte, past the driver's own formatting.
+# Sends a file to a Windows printer byte for byte, past the driver's own formatting (the RAW
+# datatype, so the driver adds no form feed or margins). A failure before any byte is handed to
+# Windows says NOTSENT, which tells the bridge it is safe to send again.
 param(
   [Parameter(Mandatory = $true)][string]$Printer,
   [Parameter(Mandatory = $true)][string]$File
@@ -34,12 +36,12 @@ public static class RawPrinter {
 
   public static void Send(string printer, byte[] data) {
     IntPtr handle;
-    if (!OpenPrinter(printer, out handle, IntPtr.Zero)) throw new Exception("Printer not found (error " + Marshal.GetLastWin32Error() + ")");
+    if (!OpenPrinter(printer, out handle, IntPtr.Zero)) throw new Exception("NOTSENT: Printer not found (error " + Marshal.GetLastWin32Error() + ")");
     try {
       DocInfo info = new DocInfo { Name = "PetroPro receipt", DataType = "RAW" };
-      if (!StartDocPrinter(handle, 1, info)) throw new Exception("Couldn't start the print job (error " + Marshal.GetLastWin32Error() + ")");
+      if (!StartDocPrinter(handle, 1, info)) throw new Exception("NOTSENT: Couldn't start the print job (error " + Marshal.GetLastWin32Error() + ")");
       try {
-        if (!StartPagePrinter(handle)) throw new Exception("Couldn't start the page (error " + Marshal.GetLastWin32Error() + ")");
+        if (!StartPagePrinter(handle)) throw new Exception("NOTSENT: Couldn't start the page (error " + Marshal.GetLastWin32Error() + ")");
         int written;
         bool ok = WritePrinter(handle, data, data.Length, out written);
         EndPagePrinter(handle);

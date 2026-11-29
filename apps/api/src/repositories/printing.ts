@@ -1,4 +1,5 @@
 import type {
+  DotMatrixProtocol,
   OilCompany,
   PrintStation,
   StationTest,
@@ -7,6 +8,7 @@ import type {
   PrintKind,
   PrinterConnection,
   PrinterEncoding,
+  PrinterType,
   ReceiptLogo,
   ReceiptSettings,
   TerminalPrinterSettings,
@@ -58,7 +60,28 @@ export const DEFAULT_TERMINAL_SETTINGS: TerminalPrinterSettings = {
   copies: 1,
   print_station: false,
   station_id: "",
+  printer_type: "thermal",
+  dot_matrix_protocol: "escp",
+  continuous_paper: false,
+  gap_lines: 2,
+  feed_lines: 0,
+  direct_print: false,
 };
+
+/** Connections that print with nobody at the screen: no dialog to confirm. */
+const SILENT: PrinterConnection[] = ["bridge_lan", "bridge_usb", "webusb", "bluetooth", "station"];
+/** Continuous paper needs one program that sees every byte sent to the printer, in order, and knows
+ *  whether each job went through. That is the print bridge. A browser dialog, WebUSB and Bluetooth
+ *  can't say whether the heading for the next bill is on the paper. */
+const CONTINUOUS_CONNECTIONS: PrinterConnection[] = ["bridge_lan", "bridge_usb"];
+/** An A4 printer needs its Windows driver, which the bridge reaches through Windows printing. Raw
+ *  bytes on a LAN port, WebUSB or Bluetooth would print control codes, not a bill. */
+const A4_CONNECTIONS: PrinterConnection[] = ["browser", "bridge_usb", "station"];
+const PRINTER_TYPES: PrinterType[] = ["thermal", "dot_matrix", "a4"];
+const PROTOCOLS: DotMatrixProtocol[] = ["escp", "text"];
+/** Widest line each type can hold: 64 on 80 mm thermal, 136 columns on a wide-carriage dot-matrix
+ *  at 10 characters per inch, and about 100 in a small font across A4. */
+const MAX_CHARS: Record<PrinterType, number> = { thermal: 64, dot_matrix: 136, a4: 100 };
 
 const CONNECTIONS: PrinterConnection[] = ["browser", "bridge_lan", "bridge_usb", "webusb", "bluetooth", "station"];
 const TERMINAL_ID = /^[A-Za-z0-9_-]{8,64}$/;
@@ -140,6 +163,24 @@ export function cleanTerminalSettings(input: Partial<TerminalPrinterSettings>, b
   if (printStation && (connection === "browser" || connection === "station")) {
     throw new Error("A print station prints on its own printer. Choose a USB, LAN or Bluetooth printer for it first.");
   }
+  const printerType = PRINTER_TYPES.includes(input.printer_type as PrinterType) ? (input.printer_type as PrinterType) : base.printer_type;
+  // Hidden for other printer types, so a stale tick from an earlier choice is dropped, not refused.
+  const continuous = printerType === "dot_matrix" && bool(input.continuous_paper, base.continuous_paper);
+  if (continuous && !CONTINUOUS_CONNECTIONS.includes(connection)) {
+    throw new Error(
+      connection === "station"
+        ? "Continuous paper is set on the counter computer that drives the printer, not on a device that sends to it."
+        : "Continuous paper needs the print bridge (USB or LAN printer through the bridge). The browser dialog, direct USB and Bluetooth can't tell whether the next bill's heading is on the paper.",
+    );
+  }
+  if (printerType === "a4" && !A4_CONNECTIONS.includes(connection)) {
+    throw new Error("An A4 printer prints through its Windows driver: choose USB printer through the print bridge, or the browser print dialog.");
+  }
+  const directPrint = bool(input.direct_print, base.direct_print);
+  if (directPrint && !SILENT.includes(connection)) {
+    throw new Error("Printing directly needs the print bridge, a direct USB or Bluetooth printer, or a counter printer. The browser can't print without showing its dialog.");
+  }
+  const dotMatrix = printerType === "dot_matrix";
   return {
     terminal_name: text(input.terminal_name, 40, base.terminal_name),
     printer_name: text(input.printer_name, 60, base.printer_name),
@@ -150,15 +191,22 @@ export function cleanTerminalSettings(input: Partial<TerminalPrinterSettings>, b
     windows_printer: text(input.windows_printer, 120, base.windows_printer),
     paper_mm: paper,
     printable_mm: int(input.printable_mm, 40, 80, base.printable_mm),
-    chars_per_line: int(input.chars_per_line, 24, 64, base.chars_per_line),
+    chars_per_line: Math.min(MAX_CHARS[printerType], int(input.chars_per_line, 24, MAX_CHARS[printerType], base.chars_per_line)),
     encoding: ENCODINGS.includes(input.encoding as PrinterEncoding) ? (input.encoding as PrinterEncoding) : base.encoding,
-    show_logo: bool(input.show_logo, base.show_logo),
-    show_qr: bool(input.show_qr, base.show_qr),
+    // A dot-matrix printer here prints text only: no picture or QR commands are sent to it.
+    show_logo: !dotMatrix && bool(input.show_logo, base.show_logo),
+    show_qr: !dotMatrix && bool(input.show_qr, base.show_qr),
     auto_cut: bool(input.auto_cut, base.auto_cut),
     auto_print: bool(input.auto_print, base.auto_print),
     copies: int(input.copies, 1, 5, base.copies),
     print_station: printStation,
     station_id: connection === "station" ? stationId : "",
+    printer_type: printerType,
+    dot_matrix_protocol: PROTOCOLS.includes(input.dot_matrix_protocol as DotMatrixProtocol) ? (input.dot_matrix_protocol as DotMatrixProtocol) : base.dot_matrix_protocol,
+    continuous_paper: continuous,
+    gap_lines: int(input.gap_lines, 0, 60, base.gap_lines),
+    feed_lines: int(input.feed_lines, 0, 60, base.feed_lines),
+    direct_print: directPrint,
   };
 }
 
@@ -319,8 +367,24 @@ export const printJobsRepo = {
   report(id: number, status: PrintJobStatus, error: string | null): PrintJob {
     db.prepare(
       `UPDATE print_jobs SET status = ?, error = ?, updated_at = datetime('now') WHERE id = ? AND status != 'sent'`,
-    ).run(status, status === "failed" ? error : null, id);
+    ).run(status, status === "failed" || status === "uncertain" ? error : null, id);
     return printJobsRepo.get(id)!;
+  },
+
+  /**
+   * The browser's print dialog closes the same way whether it printed or was cancelled, so a dialog
+   * job is recorded as sent. This is the cashier saying it didn't print, which makes it retryable as
+   * the same job instead of a duplicate. Only for dialog jobs, and only soon after: a bill that came
+   * out of a silent printer, or long ago, can only be reprinted as a duplicate.
+   */
+  markNotPrinted(id: number, withinMinutes = 10): PrintJob | undefined {
+    const changed = db
+      .prepare(
+        `UPDATE print_jobs SET status = 'failed', error = 'Not printed, as the cashier confirmed', updated_at = datetime('now')
+         WHERE id = ? AND status = 'sent' AND connection = 'browser' AND updated_at >= datetime('now', ?)`,
+      )
+      .run(id, `-${withinMinutes} minutes`);
+    return changed.changes === 1 ? printJobsRepo.get(id) : undefined;
   },
 };
 

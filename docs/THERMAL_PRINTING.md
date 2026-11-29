@@ -1,7 +1,9 @@
 # Thermal bill printing
 
 How PetroPro prints bills on 80 mm and 58 mm ESC/POS receipt printers, what it migrated from Petbill,
-and how to set it up.
+and how to set it up. Dot-matrix continuous paper, A4 printers and "Print directly to printer" are in
+[DOT_MATRIX_PRINTING.md](DOT_MATRIX_PRINTING.md). Thermal stays the default printer type and prints
+exactly as described here.
 
 ## 1. Legacy analysis
 
@@ -140,8 +142,10 @@ printer bytes, and `services/billReceiptPdf.ts` into a PDF, so all outputs come 
 - The bridge remembers each job it has sent for 10 minutes, so a lost reply can't print it twice.
 - Failed receipts are kept on the device and can print while PetroPro is unreachable. Their outcome is
   reported once it's back.
-- "Sent" means the printer or dialog accepted it, not that paper came out. If a printer jams afterwards, use
-  Reprint.
+- "Sent" (shown as "Submitted to the printer") means the printer or dialog accepted it, not that paper came
+  out. If a printer jams afterwards, use Reprint. A job that may or may not have printed is recorded as
+  `uncertain` and is never sent again until the cashier checks, and a cancelled print dialog can be marked
+  "It didn't print". See DOT_MATRIX_PRINTING.md, section 4.
 
 ### Offline limits
 

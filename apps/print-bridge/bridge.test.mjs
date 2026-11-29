@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import net from "node:net";
-import { createBridge, isPrivateAddress, sendTcp } from "./bridge.mjs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createBridge, filePaperStore, isPrivateAddress, sendTcp } from "./bridge.mjs";
 
 const TOKEN = "test-token-123456";
 const ORIGIN = "https://petropro.example";
@@ -206,4 +209,158 @@ test("two jobs at once don't interleave", async (t) => {
   const results = await Promise.all([b.call("/print", { method: "POST", body: one("first") }), b.call("/print", { method: "POST", body: one("second") })]);
   assert.deepEqual(results.map((r) => r.status), [200, 200]);
   assert.equal(order.length, 2);
+});
+
+// --- Continuous dot-matrix paper -------------------------------------------------------------
+
+const HEADING = Buffer.from("SAMPLE FUELS\r\n");
+const usbTarget = { type: "usb", printer: "LX-310" };
+const billJob = (text, extra = {}) => ({
+  job_key: `job-${text}`,
+  data_base64: Buffer.from(text).toString("base64"),
+  target: usbTarget,
+  paper: { lead_base64: HEADING.toString("base64") },
+  ...extra,
+});
+
+/** A USB printer that records what it was sent, and fails the way it's told to. */
+function recordingPrinter() {
+  const sent = [];
+  let failNext = null;
+  return {
+    sent,
+    failWith: (outcome) => (failNext = outcome),
+    windows: async (_name, data) => {
+      if (failNext) {
+        const outcome = failNext;
+        failNext = null;
+        throw Object.assign(new Error(`fails ${outcome}`), { outcome });
+      }
+      sent.push(data.toString());
+    },
+  };
+}
+
+test("fresh paper gets one heading ahead of the first bill, and none ahead of the next", async (t) => {
+  const printer = recordingPrinter();
+  const b = await bridge({ senders: { windows: printer.windows } }, t);
+  assert.equal((await b.call("/paper", { method: "POST", body: { action: "status", target: usbTarget } })).body.paper, "none");
+
+  const first = await b.call("/print", { method: "POST", body: billJob("BILL-1|GAP|HEADING") });
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(first.body.lead_heading, true);
+  assert.equal(first.body.paper, "ready");
+  const second = await b.call("/print", { method: "POST", body: billJob("BILL-2|GAP|HEADING") });
+  assert.equal(second.body.lead_heading, false);
+  assert.deepEqual(printer.sent, [`${HEADING}BILL-1|GAP|HEADING`, "BILL-2|GAP|HEADING"]);
+});
+
+test("prepare prints the heading, reset forgets it, and the ruler leaves none", async (t) => {
+  const printer = recordingPrinter();
+  const b = await bridge({ senders: { windows: printer.windows } }, t);
+  const paper = (action, extra = {}) => b.call("/paper", { method: "POST", body: { action, target: usbTarget, ...extra } });
+
+  assert.equal((await paper("prepare", { data_base64: HEADING.toString("base64") })).body.paper, "ready");
+  assert.equal((await b.call("/print", { method: "POST", body: billJob("A") })).body.lead_heading, false);
+  assert.equal((await paper("reset")).body.paper, "none");
+  assert.equal((await b.call("/print", { method: "POST", body: billJob("B") })).body.lead_heading, true);
+  assert.equal((await paper("ruler", { data_base64: Buffer.from("RULER").toString("base64") })).body.paper, "none");
+  assert.equal((await paper("mark_ready")).body.paper, "ready");
+  assert.equal((await paper("bogus")).status, 400);
+  assert.deepEqual(printer.sent, [String(HEADING), "A", `${HEADING}B`, "RULER"]);
+});
+
+test("a job that never left keeps the paper as it was; an uncertain one stops the next until checked", async (t) => {
+  const printer = recordingPrinter();
+  const b = await bridge({ senders: { windows: printer.windows } }, t);
+  await b.call("/paper", { method: "POST", body: { action: "prepare", target: usbTarget, data_base64: HEADING.toString("base64") } });
+
+  printer.failWith("not_sent");
+  const notSent = await b.call("/print", { method: "POST", body: billJob("C") });
+  assert.equal(notSent.status, 502);
+  assert.equal(notSent.body.outcome, "not_sent");
+  assert.equal((await b.call("/paper", { method: "POST", body: { action: "status", target: usbTarget } })).body.paper, "ready");
+
+  printer.failWith("uncertain");
+  const uncertain = await b.call("/print", { method: "POST", body: billJob("D") });
+  assert.equal(uncertain.body.outcome, "uncertain");
+  assert.equal((await b.call("/paper", { method: "POST", body: { action: "status", target: usbTarget } })).body.paper, "unknown");
+
+  // Nothing guesses: the next bill waits until the cashier says what's on the paper.
+  const blocked = await b.call("/print", { method: "POST", body: billJob("E") });
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.body.code, "paper_unknown");
+  assert.equal(blocked.body.outcome, "not_sent");
+  await b.call("/paper", { method: "POST", body: { action: "mark_ready", target: usbTarget } });
+  const after = await b.call("/print", { method: "POST", body: billJob("E") });
+  assert.equal(after.status, 200);
+  assert.equal(after.body.lead_heading, false);
+  assert.deepEqual(printer.sent, [String(HEADING), "E"]);
+});
+
+test("bills sent at once from two browsers get exactly one leading heading between them", async (t) => {
+  const sent = [];
+  const b = await bridge(
+    {
+      senders: {
+        windows: async (_n, data) => {
+          await new Promise((r) => setTimeout(r, 20));
+          sent.push(data.toString());
+        },
+      },
+    },
+    t,
+  );
+  // Two spellings of one printer, as two browsers might have it, are one paper position.
+  const results = await Promise.all([
+    b.call("/print", { method: "POST", body: billJob("X") }),
+    b.call("/print", { method: "POST", body: billJob("Y", { target: { type: "usb", printer: "lx-310" } }) }),
+  ]);
+  assert.deepEqual(results.map((r) => r.body.lead_heading).sort(), [false, true]);
+  assert.equal(sent.filter((s) => s.startsWith(String(HEADING))).length, 1);
+});
+
+test("a repeated job doesn't print again or move the paper", async (t) => {
+  const printer = recordingPrinter();
+  const b = await bridge({ senders: { windows: printer.windows } }, t);
+  await b.call("/print", { method: "POST", body: billJob("F") });
+  const again = await b.call("/print", { method: "POST", body: billJob("F") });
+  assert.equal(again.body.already_sent, true);
+  assert.equal(printer.sent.length, 1);
+});
+
+test("a thermal job leaves the paper position alone", async (t) => {
+  const printer = recordingPrinter();
+  const b = await bridge({ senders: { windows: printer.windows } }, t);
+  await b.call("/print", { method: "POST", body: billJob("G") });
+  await b.call("/print", { method: "POST", body: { job_key: "thermal-1", data_base64: DATA.toString("base64"), target: usbTarget } });
+  assert.equal((await b.call("/paper", { method: "POST", body: { action: "status", target: usbTarget } })).body.paper, "ready");
+});
+
+test("an A4 bill goes to the Windows driver as text", async (t) => {
+  const texts = [];
+  const b = await bridge({ senders: { windowsText: async (name, text) => texts.push([name, text]) } }, t);
+  const res = await b.call("/print", { method: "POST", body: { job_key: "a4-1", text: "BILL\fCOPY", target: { type: "windows_text", printer: "HP A4" } } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.deepEqual(texts, [["HP A4", "BILL\fCOPY"]]);
+});
+
+test("a LAN printer that refuses the connection was never sent anything", async (t) => {
+  const printer = await fakePrinter();
+  const { port } = printer;
+  await printer.close();
+  const b = await bridge({ allowedPorts: [port] }, t);
+  const lan = { type: "lan", host: "127.0.0.1", port };
+  const res = await b.call("/print", { method: "POST", body: { ...billJob("H"), target: lan } });
+  assert.equal(res.body.outcome, "not_sent");
+  assert.equal((await b.call("/paper", { method: "POST", body: { action: "status", target: lan } })).body.paper, "none");
+});
+
+test("the paper position survives a restart", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "petropro-paper-"));
+  const file = path.join(dir, "paper.json");
+  filePaperStore(file).set("usb:lx-310", "ready");
+  assert.equal(filePaperStore(file).get("usb:lx-310"), "ready");
+  assert.equal(filePaperStore(file).get("usb:other"), "none");
+  fs.rmSync(dir, { recursive: true, force: true });
 });

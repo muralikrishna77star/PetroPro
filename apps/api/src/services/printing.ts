@@ -1,4 +1,4 @@
-import type { PrintJob, PrintPayload, PrintStation, ReceiptDocument, StationWork, TerminalPrinterSettings } from "@petropro/shared-types";
+import type { PaperBytes, PrintJob, PrintPayload, PrintStation, ReceiptDocument, StationWork, TerminalPrinterSettings } from "@petropro/shared-types";
 import { printedBillNo } from "../repositories/billNumbers.js";
 import { billsRepo } from "../repositories/bills.js";
 import { auditLogsRepo } from "../repositories/auditLogs.js";
@@ -6,6 +6,7 @@ import { usersRepo } from "../repositories/users.js";
 import { printJobsRepo, printSettingsRepo, stationTestsRepo } from "../repositories/printing.js";
 import { buildBillReceipt, buildTestReceipt, renderText } from "./receipt.js";
 import { DOTS_PER_MM, renderCopies } from "./escpos.js";
+import { renderDotMatrixJob, renderPaperBytes } from "./dotMatrix.js";
 
 /** Long enough for a browser dialog or a slow printer to finish. After this a pending original is
  *  treated as abandoned, so a crashed terminal can't leave a bill unprintable. */
@@ -19,6 +20,22 @@ function sqliteAge(timestamp: string, now: number): number {
   return now - new Date(`${timestamp.replace(" ", "T")}Z`).getTime();
 }
 
+/** The bytes and text a printer of this type is sent. Thermal is unchanged ESC/POS. Dot-matrix is
+ *  ESC/P or plain text, with the next bill's heading on continuous paper. A4 goes through the Windows
+ *  driver as text, copies split by form feeds, so it has no raw bytes. */
+function printerOutput(doc: ReceiptDocument, printer: TerminalPrinterSettings, copies: number): Pick<PrintPayload, "text" | "escpos_base64" | "paper"> {
+  if (printer.printer_type === "dot_matrix") {
+    const { data, heading } = renderDotMatrixJob(doc, printer, copies);
+    return { text: renderText(doc, { pictures: false }), escpos_base64: data.toString("base64"), paper: heading ? { heading_base64: heading.toString("base64") } : null };
+  }
+  if (printer.printer_type === "a4") {
+    const one = renderText(doc, { pictures: false });
+    return { text: Array.from({ length: Math.max(1, copies) }, () => one).join("\f"), escpos_base64: "", paper: null };
+  }
+  const logo = printSettingsRepo.getReceipt().logo;
+  return { text: renderText(doc), escpos_base64: renderCopies(doc, printer, printer.show_logo ? logo : null, copies).toString("base64"), paper: null };
+}
+
 /** `printer` is whatever prints the bytes: this terminal's own printer, or a print station's. A job
  *  sent to a station comes back marked with it, so the terminal that asked doesn't print it too. */
 function payload(job: PrintJob | null, doc: ReceiptDocument, printer: TerminalPrinterSettings, copies: number, station: PrintStation | null = null): PrintPayload {
@@ -26,8 +43,7 @@ function payload(job: PrintJob | null, doc: ReceiptDocument, printer: TerminalPr
   return {
     job,
     document: doc,
-    text: renderText(doc),
-    escpos_base64: renderCopies(doc, printer, printer.show_logo ? logo : null, copies).toString("base64"),
+    ...printerOutput(doc, printer, copies),
     settings: station ? { ...printer, connection: "station" } : printer,
     logo_preview: printer.show_logo ? (logo?.preview_data_url ?? null) : null,
     logo_width_mm: printer.show_logo && logo ? logo.width / DOTS_PER_MM : null,
@@ -78,6 +94,10 @@ export function requestPrint(input: {
   if (job && job.bill_no !== input.billNo) throw new PrintRefused("That print request belongs to another bill");
   if (!job) {
     const original = printJobsRepo.getOriginal(input.billNo);
+    if (original?.status === "uncertain") {
+      // It may be on the paper already. Only someone looking at the printer can say.
+      throw new PrintRefused(`Bill ${shown} may already have printed. Check the printer, then choose "It printed" or Retry Print.`);
+    }
     if (!original) {
       job = printJobsRepo.create({
         bill_no: input.billNo,
@@ -135,11 +155,21 @@ export function requestPrint(input: {
   return payload(job, doc, printer, job.copies, station);
 }
 
-/** Sending a job again is only for one that never reached the printer. Anything else is a reprint. */
-export function retryPrint(jobId: number, terminalId: string | null, connection: string | undefined, mintQrUrl: (days: number) => string): PrintPayload {
+/** Sending a job again is only for one that never reached the printer. Anything else is a reprint.
+ *  A job whose outcome is uncertain is sent again only when the cashier has checked and confirmed. */
+export function retryPrint(
+  jobId: number,
+  terminalId: string | null,
+  connection: string | undefined,
+  mintQrUrl: (days: number) => string,
+  confirmedNotPrinted = false,
+): PrintPayload {
   const existing = printJobsRepo.get(jobId);
   if (!existing) throw new Error(`Print job ${jobId} not found`);
   if (existing.status === "sent") throw new PrintRefused("This already reached the printer. Use Reprint for another copy.");
+  if (existing.status === "uncertain" && !confirmedNotPrinted) {
+    throw new PrintRefused("This may already have printed. Check the printer and confirm it didn't before printing it again.");
+  }
   const settings = printSettingsRepo.getReceipt();
   const terminal = printSettingsRepo.getTerminal(terminalId ?? undefined);
   const chosen = connection ?? terminal.connection;
@@ -204,4 +234,13 @@ export function previewPrint(billNo: number, terminalId: string | undefined, min
 
 export function testPrint(terminal: TerminalPrinterSettings): PrintPayload {
   return payload(null, buildTestReceipt(printSettingsRepo.getReceipt(), terminal), terminal, 1);
+}
+
+/** The heading, preparation and ruler bytes for a continuous-paper printer. Built from the outlet
+ *  heading alone: no bill is read or made, no number is reserved, and nothing is written. */
+export function paperBytes(terminal: TerminalPrinterSettings): PaperBytes {
+  if (terminal.printer_type !== "dot_matrix" || !terminal.continuous_paper) {
+    throw new PrintRefused("Continuous paper isn't turned on for this printer.");
+  }
+  return renderPaperBytes(buildTestReceipt(printSettingsRepo.getReceipt(), terminal), terminal);
 }

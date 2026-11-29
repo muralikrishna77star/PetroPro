@@ -1,6 +1,32 @@
 import QRCode from "qrcode";
-import type { PrintJobStatus, PrintPayload, ReceiptDocument } from "@petropro/shared-types";
+import type { PaperState, PrintJobStatus, PrintPayload, ReceiptDocument, TerminalPrinterSettings } from "@petropro/shared-types";
 import { api, ApiError } from "./api";
+
+/** Sent after anything that may have moved continuous paper, so a paper indicator can look again. */
+export const PAPER_CHANGED = "petropro-paper-changed";
+/** The first bridge that keeps track of continuous paper. */
+const PAPER_BRIDGE_VERSION = [1, 1, 0];
+
+/**
+ * Why a print didn't go through. "failed": nothing reached the printer, so trying again is safe.
+ * "uncertain": it may have printed, so nothing should send it again until someone looks.
+ */
+export class PrintDeliveryError extends Error {
+  constructor(
+    message: string,
+    readonly outcome: "failed" | "uncertain",
+    /** "paper_unknown": the bridge won't print on continuous paper until the cashier checks it. */
+    readonly code?: string,
+  ) {
+    super(message);
+  }
+}
+
+/** What a successful delivery did to continuous paper, when the bridge reported it. */
+export interface DeliveryResult {
+  lead_heading?: boolean;
+  paper?: PaperState;
+}
 
 const TERMINAL_KEY = "petropro.print.terminal";
 const BRIDGE_KEY = "petropro.print.bridge";
@@ -65,6 +91,9 @@ function bytesOf(base64: string): Uint8Array {
   return bytes;
 }
 
+const NOT_ANSWERING =
+  "The print bridge isn't answering on this computer. Check that it's running, and that this site is allowed Local network access in Chrome's site settings.";
+
 async function callBridge(path: string, init: RequestInit = {}): Promise<Response> {
   const { url, token } = getBridgeConfig();
   const controller = new AbortController();
@@ -76,7 +105,11 @@ async function callBridge(path: string, init: RequestInit = {}): Promise<Respons
       headers: { ...init.headers, "Content-Type": "application/json", "X-Bridge-Token": token.replace(/\s+/g, "") },
     });
   } catch {
-    throw new Error("The print bridge isn't answering on this computer. Check that it's running.");
+    // A request that was sent but never answered may have printed. One that couldn't connect didn't.
+    if (controller.signal.aborted) {
+      throw new PrintDeliveryError("The print bridge took too long to answer. The bill may still have printed: check the printer.", "uncertain");
+    }
+    throw new PrintDeliveryError(NOT_ANSWERING, "failed");
   } finally {
     clearTimeout(timer);
   }
@@ -91,14 +124,95 @@ export async function checkBridge(): Promise<{ version: string; printers: string
   return { version, printers: ((await list.json()) as { printers: string[] }).printers };
 }
 
-async function sendViaBridge(payload: PrintPayload, jobKey: string | null): Promise<void> {
+function versionAtLeast(version: string, wanted: number[]): boolean {
+  const parts = version.split(".").map((p) => Number.parseInt(p, 10) || 0);
+  for (let i = 0; i < wanted.length; i++) {
+    if ((parts[i] ?? 0) !== wanted[i]) return (parts[i] ?? 0) > wanted[i];
+  }
+  return true;
+}
+
+let paperBridgeChecked = false;
+/** An older bridge would print a continuous bill without ever adding the first heading. */
+async function requirePaperBridge(): Promise<void> {
+  if (paperBridgeChecked) return;
+  const health = await callBridge("/health");
+  const version = health.ok ? ((await health.json()) as { version?: string }).version ?? "" : "";
+  if (!versionAtLeast(version, PAPER_BRIDGE_VERSION)) {
+    throw new PrintDeliveryError(
+      `The print bridge on this computer (${version || "unknown version"}) is too old for continuous paper. Copy the new apps/print-bridge folder to it and restart it.`,
+      "failed",
+    );
+  }
+  paperBridgeChecked = true;
+}
+
+/** Continuous dot-matrix paper whose heading the print bridge keeps track of. */
+export function isContinuous(settings: Pick<TerminalPrinterSettings, "printer_type" | "continuous_paper" | "connection">): boolean {
+  return settings.printer_type === "dot_matrix" && settings.continuous_paper && (settings.connection === "bridge_usb" || settings.connection === "bridge_lan");
+}
+
+/** The physical printer, as the bridge names it. An A4 printer goes through its Windows driver. */
+export function bridgeTarget(settings: TerminalPrinterSettings): Record<string, unknown> {
+  if (settings.connection === "bridge_lan") return { type: "lan", host: settings.host, port: settings.port };
+  return { type: settings.printer_type === "a4" ? "windows_text" : "usb", printer: settings.windows_printer };
+}
+
+async function bridgeError(res: Response, fallback: string): Promise<PrintDeliveryError> {
+  const body = (await res.json().catch(() => null)) as { error?: string; outcome?: string; code?: string } | null;
+  // Bridge 1.1 says which it was. A bridge before 1.1 doesn't, and its failures are read as before:
+  // failed, retryable. Only an explicit "uncertain" stops a retry until the cashier checks.
+  const outcome = body?.outcome === "uncertain" ? "uncertain" : "failed";
+  return new PrintDeliveryError(body?.error ?? fallback, outcome, body?.code);
+}
+
+async function sendViaBridge(payload: PrintPayload, jobKey: string | null): Promise<DeliveryResult> {
   const { settings } = payload;
-  const target = settings.connection === "bridge_lan" ? { type: "lan", host: settings.host, port: settings.port } : { type: "usb", printer: settings.windows_printer };
+  const continuous = Boolean(payload.paper) && isContinuous(settings);
+  if (continuous) await requirePaperBridge();
   const res = await callBridge("/print", {
     method: "POST",
-    body: JSON.stringify({ job_key: jobKey, target, data_base64: payload.escpos_base64 }),
+    body: JSON.stringify({
+      job_key: jobKey,
+      target: bridgeTarget(settings),
+      data_base64: payload.escpos_base64,
+      ...(settings.printer_type === "a4" ? { text: payload.text } : {}),
+      ...(continuous ? { paper: { lead_base64: payload.paper!.heading_base64 } } : {}),
+    }),
   });
-  if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? "The print bridge couldn't print this");
+  if (!res.ok) {
+    if (continuous) window.dispatchEvent(new Event(PAPER_CHANGED));
+    throw await bridgeError(res, "The print bridge couldn't print this");
+  }
+  const result = (await res.json().catch(() => ({}))) as DeliveryResult;
+  if (continuous) window.dispatchEvent(new Event(PAPER_CHANGED));
+  return result;
+}
+
+/** Where the heading for the next bill stands on this terminal's continuous paper. */
+export async function paperStatus(settings: TerminalPrinterSettings): Promise<PaperState> {
+  const res = await callBridge("/paper", { method: "POST", body: JSON.stringify({ action: "status", target: bridgeTarget(settings) }) });
+  if (!res.ok) throw await bridgeError(res, "The print bridge couldn't read the paper position");
+  return ((await res.json()) as { paper: PaperState }).paper;
+}
+
+/**
+ * Prepares or corrects the paper. "prepare" prints the outlet heading on fresh paper; "ruler" prints
+ * the calibration ruler; "mark_ready" and "reset" only record what the cashier sees. None of these
+ * is a bill: the bytes come from POST /print/paper, which creates nothing.
+ */
+export async function paperAction(settings: TerminalPrinterSettings, action: "prepare" | "ruler" | "mark_ready" | "reset", dataBase64?: string): Promise<PaperState> {
+  await requirePaperBridge();
+  try {
+    const res = await callBridge("/paper", {
+      method: "POST",
+      body: JSON.stringify({ action, target: bridgeTarget(settings), ...(dataBase64 ? { data_base64: dataBase64 } : {}) }),
+    });
+    if (!res.ok) throw await bridgeError(res, "The print bridge couldn't do that");
+    return ((await res.json()) as { paper: PaperState }).paper;
+  } finally {
+    window.dispatchEvent(new Event(PAPER_CHANGED));
+  }
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- WebUSB and Web Bluetooth aren't in TypeScript's DOM types */
@@ -123,11 +237,17 @@ async function sendViaWebUsb(bytes: Uint8Array): Promise<void> {
     }
     if (interfaceNumber === null || endpointNumber === null) throw new Error("That USB device isn't a printer this browser can use.");
     await device.claimInterface(interfaceNumber);
+    let sentAny = false;
     try {
       for (let at = 0; at < bytes.length; at += USB_CHUNK) {
         const result = await device.transferOut(endpointNumber, bytes.subarray(at, at + USB_CHUNK));
         if (result.status !== "ok") throw new Error("The printer stopped accepting data.");
+        sentAny = true;
       }
+    } catch (err) {
+      // Part of the receipt may be on the paper. Sending it all again could print it twice.
+      if (sentAny) throw new PrintDeliveryError(`${err instanceof Error ? err.message : "The printer stopped"} Part of it may have printed: check the printer.`, "uncertain");
+      throw err;
     } finally {
       await device.releaseInterface(interfaceNumber);
     }
@@ -154,8 +274,13 @@ async function sendViaBluetooth(bytes: Uint8Array): Promise<void> {
   }
   for (let at = 0; at < bytes.length; at += BLUETOOTH_CHUNK) {
     const chunk = bytes.subarray(at, at + BLUETOOTH_CHUNK);
-    if (bluetoothWriter.properties.writeWithoutResponse) await bluetoothWriter.writeValueWithoutResponse(chunk);
-    else await bluetoothWriter.writeValueWithResponse(chunk);
+    try {
+      if (bluetoothWriter.properties.writeWithoutResponse) await bluetoothWriter.writeValueWithoutResponse(chunk);
+      else await bluetoothWriter.writeValueWithResponse(chunk);
+    } catch (err) {
+      if (at > 0) throw new PrintDeliveryError("The Bluetooth printer disconnected partway. Part of the receipt may have printed: check the printer.", "uncertain");
+      throw err;
+    }
   }
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
@@ -179,10 +304,17 @@ async function receiptHtml(doc: ReceiptDocument, payload: PrintPayload): Promise
       rows.push(`<div class="${classes}">${escapeHtml(block.text)}</div>`);
     }
   }
+  // Thermal: a roll exactly the paper's width. A4: a sheet with margins. Dot-matrix: 10 characters per
+  // inch, as the printer's own font prints. The page itself is the printer driver's business.
+  const page =
+    settings.printer_type === "a4"
+      ? `@page { size: A4; margin: 12mm; } body { width: auto; padding: 0; font: 10pt/1.3 "Courier New", Courier, monospace; }`
+      : settings.printer_type === "dot_matrix"
+        ? `@page { margin: 0; } body { width: ${(doc.width / 10).toFixed(2)}in; padding: 0; font: 12pt/1.25 "Courier New", Courier, monospace; }`
+        : `@page { size: ${settings.paper_mm}mm auto; margin: 0; } body { width: ${settings.printable_mm}mm; margin: 0 auto; padding: 2mm 0; font: ${fontMm.toFixed(3)}mm/1.25 "Courier New", Courier, monospace; }`;
   return `<!doctype html><html><head><title>Receipt</title><style>
-    @page { size: ${settings.paper_mm}mm auto; margin: 0; }
     html, body { margin: 0; padding: 0; background: #fff; color: #000; }
-    body { width: ${settings.printable_mm}mm; margin: 0 auto; padding: 2mm 0; font: ${fontMm.toFixed(3)}mm/1.25 "Courier New", Courier, monospace; }
+    ${page}
     div { white-space: pre; }
     .c { text-align: center; } .r { text-align: right; } .b { font-weight: bold; } .d { font-size: 2em; }
     .logo { width: ${Math.min(settings.printable_mm, payload.logo_width_mm ?? 40)}mm; } .qr { width: 30mm; margin-top: 2mm; }
@@ -219,22 +351,31 @@ export async function printViaBrowser(payload: PrintPayload): Promise<void> {
 }
 
 /** Sends to whichever printer this terminal is set up for. A job key lets the bridge refuse to print
- *  the same job twice if its first reply was lost. */
-export async function deliver(payload: PrintPayload, jobKey: string | null): Promise<void> {
+ *  the same job twice if its first reply was lost. Throws PrintDeliveryError when it can tell
+ *  whether anything reached the printer. */
+export async function deliver(payload: PrintPayload, jobKey: string | null): Promise<DeliveryResult> {
   switch (payload.settings.connection) {
     case "bridge_lan":
     case "bridge_usb":
       return sendViaBridge(payload, jobKey);
     case "webusb":
-      return sendViaWebUsb(bytesOf(payload.escpos_base64));
+      await sendViaWebUsb(bytesOf(payload.escpos_base64));
+      return {};
     case "bluetooth":
-      return sendViaBluetooth(bytesOf(payload.escpos_base64));
+      await sendViaBluetooth(bytesOf(payload.escpos_base64));
+      return {};
     case "station":
       // The print station prints it. Printing here as well would make two originals.
       throw new Error("This bill was sent to the counter printer.");
     default:
-      return printViaBrowser(payload);
+      await printViaBrowser(payload);
+      return {};
   }
+}
+
+/** The outcome to record for a delivery that threw. */
+export function outcomeOf(err: unknown): "failed" | "uncertain" {
+  return err instanceof PrintDeliveryError ? err.outcome : "failed";
 }
 
 export function jobKeyOf(jobId: number): string {

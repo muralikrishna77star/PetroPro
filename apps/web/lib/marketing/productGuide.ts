@@ -231,6 +231,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     steps: [
       "On the counter computer, open Printer Settings and choose the Printer model and the Printer on this computer.",
       "Turn Print logo and Print QR code on or off, and press Save.",
+      "For a dot-matrix printer on continuous paper, choose that Printer type and turn on “Dot-matrix continuous-paper mode”: each bill then prints the next bill’s outlet heading, so it tears off at the tear bar. Turn on “Print directly to printer” to print every saved bill without a dialog.",
       "To print bills made on tablets and phones at the counter, turn on “Print station: also print bills sent from tablets and phones” on the counter computer.",
       "Under Receipt content, set what every receipt shows, then press Save.",
     ],

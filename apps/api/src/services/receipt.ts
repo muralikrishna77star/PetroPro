@@ -15,6 +15,8 @@ import { tenantsRepo } from "../repositories/tenants.js";
  * figures and their order follow the source, and docs/THERMAL_PRINTING.md lists each deliberate
  * difference: Petbill's frame of "|" characters is gone, the header prints above the bill rather than
  * being fed out for the next one on a continuous roll, and numbers widen instead of overflowing.
+ * Dot-matrix continuous paper brings Petbill's order back (docs/DOT_MATRIX_PRINTING.md): the same
+ * document, split at `header_end`, with the heading printed after each bill for the next one.
  */
 
 const PAYMENT_HEADINGS: Record<string, string> = { cash: "CASH SALES", credit: "CREDIT SALES", upi: "UPI SALES", card: "CARD SALES" };
@@ -187,6 +189,8 @@ export function buildBillReceipt(
   const names = nameLookup(bill, lines);
 
   const blocks: ReceiptBlock[] = headerBlocks(settings, terminal);
+  // Everything above this is the same on every bill. Everything below belongs to this one.
+  const headerEnd = blocks.length;
   const text = (t: string, extra: Partial<Extract<ReceiptBlock, { kind: "text" }>> = {}) =>
     blocks.push({ kind: "text", text: t, align: "left", ...extra });
   const rule = () => blocks.push({ kind: "rule" });
@@ -266,12 +270,13 @@ export function buildBillReceipt(
   }
   if (terminal.show_qr && opts.qrUrl) blocks.push({ kind: "qr", data: opts.qrUrl });
 
-  return { width, blocks };
+  return { width, blocks, header_end: headerEnd };
 }
 
 export function buildTestReceipt(settings: ReceiptSettings, terminal: TerminalPrinterSettings): ReceiptDocument {
   const width = terminal.chars_per_line;
   const blocks: ReceiptBlock[] = headerBlocks(settings, terminal);
+  const headerEnd = blocks.length;
   const left = (text: string) => blocks.push({ kind: "text", text, align: "left" });
   blocks.push({ kind: "rule" });
   blocks.push({ kind: "text", text: "TEST PRINT - NOT A BILL", align: "center", bold: true });
@@ -280,25 +285,38 @@ export function buildTestReceipt(settings: ReceiptSettings, terminal: TerminalPr
   left(`Paper ${terminal.paper_mm} mm, ${terminal.chars_per_line} characters`);
   left(`Encoding ${terminal.encoding}`);
   left(`Connection ${terminal.connection}`);
+  if (terminal.printer_type === "dot_matrix") {
+    left(`Dot-matrix, ${terminal.dot_matrix_protocol === "escp" ? "Epson ESC/P" : "plain text"}`);
+    left(terminal.continuous_paper ? `Continuous paper: gap ${terminal.gap_lines}, feed ${terminal.feed_lines}` : `Feed after bill: ${terminal.feed_lines}`);
+  }
   blocks.push({ kind: "text", text: "Rs.1234.56", align: "right", bold: true, double: true });
   if (terminal.show_qr) blocks.push({ kind: "qr", data: "PETROPRO TEST PRINT" });
   blocks.push({ kind: "rule" });
   blocks.push({ kind: "text", text: "If this line is centred, alignment works", align: "center" });
-  return { width, blocks };
+  return { width, blocks, header_end: headerEnd };
 }
 
-/** What a reader sees on paper, for the preview screen and for tests. */
-export function renderText(doc: ReceiptDocument): string {
+/** Spaces that place a text block on a fixed-width line. A double-width block counts in its own,
+ *  double-width characters, so a printer that widens the spaces too lands it in the same place. */
+export function padFor(block: Extract<ReceiptBlock, { kind: "text" }>, docWidth: number): number {
+  const width = block.double ? Math.floor(docWidth / 2) : docWidth;
+  if (block.align === "center") return Math.max(0, Math.floor((width - block.text.length) / 2));
+  if (block.align === "right") return Math.max(0, width - block.text.length);
+  return 0;
+}
+
+/** What a reader sees on paper, for the preview screen and for tests. With `pictures: false` the
+ *  logo and QR placeholders are left out, for a printer that can't draw them. */
+export function renderText(doc: ReceiptDocument, opts: { pictures?: boolean } = {}): string {
+  const pictures = opts.pictures ?? true;
   const out: string[] = [];
   for (const block of doc.blocks) {
     if (block.kind === "rule") out.push("-".repeat(doc.width));
-    else if (block.kind === "logo") out.push("[logo]".padStart(Math.floor((doc.width + 6) / 2)));
-    else if (block.kind === "qr") out.push("[QR code]".padStart(Math.floor((doc.width + 9) / 2)));
-    else {
-      const width = block.double ? Math.floor(doc.width / 2) : doc.width;
-      const pad = block.align === "center" ? Math.max(0, Math.floor((width - block.text.length) / 2)) : block.align === "right" ? Math.max(0, width - block.text.length) : 0;
-      out.push(" ".repeat(pad) + block.text);
-    }
+    else if (block.kind === "logo") {
+      if (pictures) out.push("[logo]".padStart(Math.floor((doc.width + 6) / 2)));
+    } else if (block.kind === "qr") {
+      if (pictures) out.push("[QR code]".padStart(Math.floor((doc.width + 9) / 2)));
+    } else out.push(" ".repeat(padFor(block, doc.width)) + block.text);
   }
   return out.join("\n");
 }

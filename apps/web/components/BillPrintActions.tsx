@@ -5,16 +5,34 @@ import Link from "next/link";
 import type { PrintJob, PrintPayload } from "@petropro/shared-types";
 import { api, ApiError, downloadAuthed } from "@/lib/api";
 import { getSession } from "@/lib/auth";
-import { deliver, findFailedForBill, flushPrintReports, forgetFailed, getTerminalId, jobKeyOf, rememberFailed, reportJob } from "@/lib/printing";
+import {
+  deliver,
+  findFailedForBill,
+  flushPrintReports,
+  forgetFailed,
+  getTerminalId,
+  jobKeyOf,
+  outcomeOf,
+  PrintDeliveryError,
+  rememberFailed,
+  reportJob,
+} from "@/lib/printing";
 import { Button } from "@/components/ui/Button";
 import { ReceiptPreview } from "@/components/ReceiptPreview";
 
+/**
+ * What the screen says happened, and no more than it knows. "queued": waiting for the counter's
+ * print station. "sent": the printer, its Windows queue or the browser dialog took it, which isn't
+ * proof that paper came out. "uncertain": it may or may not have printed, so nothing resends it
+ * until the cashier has looked.
+ */
 type Status =
   | { kind: "idle" }
   | { kind: "working" }
-  | { kind: "waiting"; text: string }
+  | { kind: "queued"; text: string }
   | { kind: "sent"; text: string }
-  | { kind: "failed"; text: string };
+  | { kind: "failed"; text: string }
+  | { kind: "uncertain"; text: string };
 
 /** A bill sent to a print station that hasn't been collected by now probably won't be soon: the
  *  counter computer is off, or PetroPro isn't open on it. */
@@ -41,14 +59,17 @@ export function BillPrintActions({
 }: {
   billNo: number;
   token: string;
-  /** Lets this terminal's "auto-print after finalizing" setting apply. */
+  /** Lets this terminal's "auto-print" and "print directly" settings apply. */
   justFinalized?: boolean;
   /** The cashier asked for it, with Save and Print. */
   autoPrint?: boolean;
 }) {
   const [jobs, setJobs] = useState<PrintJob[] | null>(null);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
-  const [failedJob, setFailedJob] = useState<number | null>(null);
+  /** The original or duplicate that didn't print, or may not have: what Retry Print sends again. */
+  const [failedJob, setFailedJob] = useState<{ id: number; uncertain: boolean } | null>(null);
+  /** A job the browser dialog took, which the cashier can say didn't print. */
+  const [dialogJob, setDialogJob] = useState<number | null>(null);
   const [preview, setPreview] = useState<PrintPayload | null>(null);
   const [waiting, setWaiting] = useState<{ id: number; station: string; since: number } | null>(null);
   const busy = useRef(false);
@@ -62,8 +83,10 @@ export function BillPrintActions({
       .listBillPrintJobs(token, billNo)
       .then((list) => {
         setJobs(list);
-        const unfinished = list.find((j) => j.kind === "original" && j.status === "failed");
-        if (unfinished) setFailedJob(unfinished.id);
+        const unfinished = [...list].reverse().find((j) => j.status === "failed" || j.status === "uncertain");
+        if (unfinished && !list.some((j) => j.status === "sent" && j.id > unfinished.id)) {
+          setFailedJob({ id: unfinished.id, uncertain: unfinished.status === "uncertain" });
+        }
       })
       .catch(() => setJobs((current) => current ?? []));
   }, [billNo, token]);
@@ -71,31 +94,48 @@ export function BillPrintActions({
   const send = useCallback(
     async (payload: PrintPayload) => {
       const job = payload.job!;
+      setDialogJob(null);
       // The counter's print station prints this one. This screen follows it until it's done.
       if (payload.station) {
         setFailedJob(null);
         setWaiting({ id: job.id, station: payload.station.name, since: Date.now() });
-        setStatus({ kind: "waiting", text: `Sent to ${payload.station.name}. Waiting for it to print...` });
+        setStatus({ kind: "queued", text: `Queued at ${payload.station.name}. Waiting for it to print...` });
         return;
       }
       try {
-        await deliver(payload, jobKeyOf(job.id));
+        const result = await deliver(payload, jobKeyOf(job.id));
         forgetFailed(job.id);
         await reportJob(token, { job_id: job.id, status: "sent", error: null });
         setFailedJob(null);
-        setStatus({
-          kind: "sent",
-          text:
-            payload.settings.connection === "browser"
-              ? "Sent to the print dialog. Check the printer."
-              : `Sent to the printer${job.kind === "duplicate" ? " as a duplicate" : ""}.`,
-        });
+        if (payload.settings.connection === "browser") {
+          // The dialog closes the same way whether it printed or was cancelled.
+          setDialogJob(job.id);
+          setStatus({
+            kind: "sent",
+            text:
+              "Print dialog closed. The browser can't tell whether it printed, so check the printer." +
+              // The bridge didn't see this print, so it can't know the heading has moved on.
+              (payload.paper ? " On continuous paper, press Reset paper before the next bill." : ""),
+          });
+        } else {
+          setStatus({
+            kind: "sent",
+            text: `Submitted to the printer${job.kind === "duplicate" ? " as a duplicate" : ""}${result.lead_heading ? ", with the outlet heading first" : ""}. Check the paper.`,
+          });
+        }
       } catch (err) {
+        const outcome = outcomeOf(err);
         const text = errorText(err, "The printer didn't take this receipt.");
         rememberFailed(payload);
-        await reportJob(token, { job_id: job.id, status: "failed", error: text });
-        setFailedJob(job.id);
-        setStatus({ kind: "failed", text: `${text} The bill is saved and nothing was charged twice.` });
+        await reportJob(token, { job_id: job.id, status: outcome, error: text });
+        setFailedJob({ id: job.id, uncertain: outcome === "uncertain" });
+        if (outcome === "uncertain") {
+          setStatus({ kind: "uncertain", text: `Outcome uncertain: ${text} Check the printer before printing again. The bill is saved.` });
+        } else if (err instanceof PrintDeliveryError && err.code === "paper_unknown") {
+          setStatus({ kind: "failed", text: `${text} Nothing was printed. The bill is saved.` });
+        } else {
+          setStatus({ kind: "failed", text: `${text} The bill is saved and nothing was charged twice.` });
+        }
       }
       refreshJobs();
     },
@@ -111,28 +151,40 @@ export function BillPrintActions({
         await flushPrintReports(token);
         const payload = await api.requestPrint(token, billNo, { request_key: requestKey, terminal_id: getTerminalId() });
         // The same request again, such as a remounted screen, must not print it twice.
-        if (payload.job?.status === "sent") setStatus({ kind: "sent", text: "Already printed." });
-        else await send(payload);
+        if (payload.job?.status === "sent") setStatus({ kind: "sent", text: "Already submitted to the printer." });
+        else if (payload.job?.status === "uncertain") {
+          setFailedJob({ id: payload.job.id, uncertain: true });
+          setStatus({ kind: "uncertain", text: "This bill may already have printed. Check the printer." });
+        } else await send(payload);
       } catch (err) {
         setStatus({ kind: "failed", text: errorText(err, "This couldn't be printed.") });
+        refreshJobs();
       } finally {
         busy.current = false;
       }
     },
-    [billNo, send, token],
+    [billNo, refreshJobs, send, token],
   );
 
   async function retry(viaBrowser: boolean) {
     if (busy.current || failedJob === null) return;
+    // Only someone looking at the printer can say a job that may have printed didn't.
+    if (failedJob.uncertain && !window.confirm(`Check the printer first. Print bill ${billNo} again only if it didn't come out. Print it again now?`)) return;
     busy.current = true;
     setStatus({ kind: "working" });
     try {
       let payload: PrintPayload;
       try {
-        payload = await api.retryPrintJob(token, failedJob, { terminal_id: getTerminalId(), connection: viaBrowser ? "browser" : undefined });
+        payload = await api.retryPrintJob(token, failedJob.id, {
+          terminal_id: getTerminalId(),
+          connection: viaBrowser ? "browser" : undefined,
+          confirm_not_printed: failedJob.uncertain || undefined,
+        });
       } catch (err) {
         if (err instanceof ApiError) throw err;
-        const cached = findFailedForBill(billNo);
+        // Offline: a receipt kept on this device can still print. An uncertain one never does
+        // without the server knowing, so it isn't printed twice unseen.
+        const cached = failedJob.uncertain ? null : findFailedForBill(billNo);
         if (!cached) throw err;
         payload = cached;
       }
@@ -143,6 +195,34 @@ export function BillPrintActions({
     } finally {
       busy.current = false;
     }
+  }
+
+  /** The cashier looked: an uncertain job did print. Another copy is now a duplicate. */
+  async function confirmPrinted() {
+    if (!failedJob) return;
+    try {
+      await api.reportPrintJob(token, failedJob.id, "sent", null);
+      forgetFailed(failedJob.id);
+      setFailedJob(null);
+      setStatus({ kind: "sent", text: "Recorded as printed." });
+    } catch (err) {
+      setStatus({ kind: "failed", text: errorText(err, "That couldn't be recorded.") });
+    }
+    refreshJobs();
+  }
+
+  /** The print dialog was cancelled, or nothing came out of it: it can print again as the original. */
+  async function dialogNotPrinted() {
+    if (dialogJob === null) return;
+    try {
+      await api.markNotPrinted(token, dialogJob);
+      setFailedJob({ id: dialogJob, uncertain: false });
+      setDialogJob(null);
+      setStatus({ kind: "failed", text: "Recorded as not printed. Retry Print sends it again, still as the original." });
+    } catch (err) {
+      setStatus({ kind: "failed", text: errorText(err, "That couldn't be recorded.") });
+    }
+    refreshJobs();
   }
 
   useEffect(() => {
@@ -163,16 +243,20 @@ export function BillPrintActions({
         if (job.status === "sent") {
           setWaiting(null);
           setFailedJob(null);
-          setStatus({ kind: "sent", text: `Printed at ${waiting.station}. The customer can collect it at the counter.` });
-        } else if (job.status === "failed") {
+          setStatus({ kind: "sent", text: `Submitted to the printer at ${waiting.station}. The customer can collect it at the counter.` });
+        } else if (job.status === "failed" || job.status === "uncertain") {
           setWaiting(null);
-          setFailedJob(job.id);
-          setStatus({ kind: "failed", text: `${waiting.station} couldn't print it: ${job.error ?? "no reason given"}. The bill is saved.` });
+          setFailedJob({ id: job.id, uncertain: job.status === "uncertain" });
+          setStatus(
+            job.status === "uncertain"
+              ? { kind: "uncertain", text: `Outcome uncertain at ${waiting.station}: ${job.error ?? "no reason given"}. Check that printer before printing again.` }
+              : { kind: "failed", text: `${waiting.station} couldn't print it: ${job.error ?? "no reason given"}. The bill is saved.` },
+          );
         } else if (job.status === "queued" && Date.now() - waiting.since > STATION_SLOW_MS) {
-          setFailedJob(job.id);
+          setFailedJob({ id: job.id, uncertain: false });
           setStatus({
-            kind: "waiting",
-            text: `${waiting.station} hasn't picked this up yet. Check that PetroPro is open on the counter computer: it prints as soon as it is.`,
+            kind: "queued",
+            text: `Still queued: ${waiting.station} hasn't picked this up. Check that PetroPro is open on the counter computer: it prints as soon as it is.`,
           });
         }
       } catch {
@@ -193,7 +277,12 @@ export function BillPrintActions({
     const guard = `petropro.print.auto.${billNo}`;
     const start = async () => {
       if (sessionStorage.getItem(guard)) return;
-      const wanted = autoPrint || (await api.getTerminalPrinter(token, getTerminalId()).then((s) => s.auto_print, () => false));
+      const wanted =
+        autoPrint ||
+        (await api.getTerminalPrinter(token, getTerminalId()).then(
+          (s) => s.auto_print || s.direct_print,
+          () => false,
+        ));
       if (!wanted || cancelled || sessionStorage.getItem(guard)) return;
       sessionStorage.setItem(guard, "1");
       // A fixed key, so this can only ever become one job however often the screen is drawn.
@@ -229,12 +318,13 @@ export function BillPrintActions({
 
   const working = status.kind === "working";
   const sentToStation = waiting !== null && failedJob === null;
+  const unsettled = failedJob?.uncertain === true;
 
   return (
     <div className="mt-3 flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" onClick={printOrReprint} disabled={working || sentToStation || jobs === null}>
-          {working ? "Printing..." : sentToStation ? "Waiting for counter..." : printed ? "Reprint Bill" : "Print Bill"}
+        <Button size="sm" onClick={printOrReprint} disabled={working || sentToStation || unsettled || jobs === null}>
+          {working ? "Printing..." : sentToStation ? "Queued at counter..." : printed ? "Reprint Bill" : "Print Bill"}
         </Button>
         <Button size="sm" variant="outline" onClick={showPreview}>
           Print Preview
@@ -256,7 +346,7 @@ export function BillPrintActions({
         )}
       </div>
 
-      {status.kind === "waiting" && (
+      {status.kind === "queued" && (
         <p role="status" className="text-sm text-fg-muted">
           {status.text}
         </p>
@@ -266,18 +356,30 @@ export function BillPrintActions({
           {status.text}
         </p>
       )}
-      {status.kind === "failed" && (
-        <p role="alert" className="text-sm text-error">
+      {(status.kind === "failed" || status.kind === "uncertain") && (
+        <p role="alert" className={`text-sm ${status.kind === "uncertain" ? "text-warning" : "text-error"}`}>
           {status.text}
         </p>
       )}
+      {dialogJob !== null && !working && (
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" onClick={dialogNotPrinted}>
+            It didn&apos;t print
+          </Button>
+        </div>
+      )}
       {failedJob !== null && !working && (
         <div className="flex flex-wrap gap-2">
+          {failedJob.uncertain && (
+            <Button size="sm" onClick={confirmPrinted}>
+              It printed
+            </Button>
+          )}
           <Button size="sm" variant="outline" onClick={() => retry(false)}>
-            Retry
+            {failedJob.uncertain ? "It didn't print: Retry Print" : "Retry Print"}
           </Button>
           <Button size="sm" variant="outline" onClick={() => retry(true)}>
-            Print from browser instead
+            Print Using Dialog
           </Button>
         </div>
       )}
