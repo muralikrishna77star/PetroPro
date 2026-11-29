@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { OilCompany, PrintPayload, PrintStation, PrinterConnection, ReceiptLogo, ReceiptSettings, TerminalPrinterSettings } from "@petropro/shared-types";
+import type { OilCompany, PrintPayload, PrintStation, PrinterConnection, PrinterType, ReceiptLogo, ReceiptSettings, TerminalPrinterSettings } from "@petropro/shared-types";
 import { api, ApiError } from "@/lib/api";
 import { checkBridge, deliver, getBridgeConfig, getTerminalId, saveBridgeConfig, type BridgeConfig } from "@/lib/printing";
+import { PaperStatus } from "@/components/PaperStatus";
 import { useRequireSession } from "@/lib/useSession";
 import { Card } from "@/components/Card";
 import { Button } from "@/components/ui/Button";
@@ -24,6 +25,18 @@ const CONNECTIONS: { value: PrinterConnection; label: string; hint: string }[] =
 ];
 /** Connections that print without anyone at the screen, so a print station can use them. */
 const UNATTENDED: PrinterConnection[] = ["bridge_usb", "bridge_lan", "webusb", "bluetooth"];
+/** Connections that print with no dialog: what "Print directly to printer" needs. */
+const SILENT: PrinterConnection[] = [...UNATTENDED, "station"];
+/** Only the print bridge sees every byte sent to the printer, so only it can keep track of whether
+ *  the next bill's heading is on the paper. Mirrors the API's rule. */
+const CONTINUOUS_OK: PrinterConnection[] = ["bridge_usb", "bridge_lan"];
+const A4_OK: PrinterConnection[] = ["browser", "bridge_usb", "station"];
+
+const PRINTER_TYPES: { value: PrinterType; label: string; hint: string }[] = [
+  { value: "thermal", label: "Thermal receipt printer (ESC/POS)", hint: "58 or 80 mm roll, with auto-cut. What every terminal used before this setting existed." },
+  { value: "dot_matrix", label: "Dot-matrix, continuous paper", hint: "Epson LX/FX/LQ or compatible on continuous stationery. Text only: no logo or QR." },
+  { value: "a4", label: "A4 sheet printer (laser or inkjet)", hint: "Prints through the printer's Windows driver: through the print bridge with no dialog, or the browser dialog." },
+];
 
 const inputClass = "w-full rounded-lg border border-border bg-bg-elevated px-3 py-2 text-sm";
 /** 203 dpi: what nearly every receipt printer draws at, so a logo made at this prints at its size. */
@@ -159,6 +172,11 @@ export default function PrinterSettingsPage() {
   const [uploaded, setUploaded] = useState<File | null>(null);
   const [customSize, setCustomSize] = useState<string | null>(null);
   const [stations, setStations] = useState<PrintStation[]>([]);
+  /** The print bridge on this computer, checked on opening: shown so a stopped bridge is noticed here. */
+  const [bridgeState, setBridgeState] = useState<{ ok: boolean; text: string } | null>(null);
+  /** Lines from the print head up to the tear bar, read off the ruler. Not saved: it works out the feed. */
+  const [tearLines, setTearLines] = useState("");
+  const [feedHint, setFeedHint] = useState<{ ok: boolean; text: string } | null>(null);
 
   const token = session?.token;
 
@@ -178,6 +196,20 @@ export default function PrinterSettingsPage() {
     checkBridge().then((r) => setWindowsPrinters(r.printers), () => undefined);
   }, [pairedUsb]);
 
+  // Connection status for a bridge terminal, as soon as the page opens.
+  const bridgeTerminal = terminal?.connection === "bridge_usb" || terminal?.connection === "bridge_lan";
+  useEffect(() => {
+    if (!bridgeTerminal) return;
+    let cancelled = false;
+    checkBridge().then(
+      (r) => !cancelled && setBridgeState({ ok: true, text: `Print bridge ${r.version} is connected on this computer.` }),
+      (err) => !cancelled && setBridgeState({ ok: false, text: messageOf(err, "The print bridge isn't answering") }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [bridgeTerminal]);
+
   if (!session || !token) return null;
   if (!terminal || !receipt) {
     return (
@@ -191,6 +223,65 @@ export default function PrinterSettingsPage() {
   const setR = <K extends keyof ReceiptSettings>(key: K, value: ReceiptSettings[K]) => setReceipt({ ...receipt, [key]: value });
   const usesBridge = terminal.connection === "bridge_lan" || terminal.connection === "bridge_usb";
   const toStation = terminal.connection === "station";
+  const thermal = terminal.printer_type === "thermal";
+  const dotMatrix = terminal.printer_type === "dot_matrix";
+  const continuousOk = CONTINUOUS_OK.includes(terminal.connection);
+  // Two computers driving one LAN printer directly would each think they know where its paper is.
+  const sharedLan =
+    dotMatrix && terminal.continuous_paper && terminal.connection === "bridge_lan"
+      ? others.filter(
+          (o) =>
+            o.terminal_id !== terminalId &&
+            o.settings.connection === "bridge_lan" &&
+            o.settings.continuous_paper &&
+            o.settings.host === terminal.host &&
+            o.settings.port === terminal.port,
+        )
+      : [];
+
+  function chooseType(type: PrinterType) {
+    const next: TerminalPrinterSettings = { ...terminal!, printer_type: type };
+    if (type !== "dot_matrix") next.continuous_paper = false;
+    if (type === "dot_matrix") {
+      next.show_logo = false;
+      next.show_qr = false;
+      next.auto_cut = false;
+      if (next.chars_per_line === 48) next.chars_per_line = 40;
+    }
+    if (type === "thermal" && next.chars_per_line > 64) next.chars_per_line = 48;
+    if (type === "a4" && next.chars_per_line > 100) next.chars_per_line = 80;
+    setTerminal(next);
+  }
+
+  /** The feed that puts the tear bar in the middle of the gap: the heading and the feed fill the
+   *  lines between the print head and the bar, and half the gap sits below it. */
+  async function workOutFeed() {
+    setFeedHint(null);
+    const tear = Number(tearLines);
+    if (!Number.isInteger(tear) || tear < 1 || tear > 60) {
+      setFeedHint({ ok: false, text: "Type the number the ruler shows at the tear bar, from 1 to 30." });
+      return;
+    }
+    try {
+      const { heading_lines } = await api.getPaperBytes(token!, { settings: terminal! });
+      const feed = tear - heading_lines - Math.ceil(terminal!.gap_lines / 2);
+      if (tear <= heading_lines) {
+        setFeedHint({
+          ok: false,
+          text: `The heading takes ${heading_lines} lines but the tear bar is only ${tear} lines above the print head, so the next heading would be torn off. Shorten the heading (fewer contact lines, no tagline) or tear by hand above it.`,
+        });
+        set("feed_lines", 0);
+        return;
+      }
+      set("feed_lines", Math.max(0, feed));
+      setFeedHint({
+        ok: true,
+        text: `Heading ${heading_lines} lines + gap ${terminal!.gap_lines}: feed set to ${Math.max(0, feed)}. Save, then print a test page and check the tear falls in the gap.`,
+      });
+    } catch (err) {
+      setFeedHint({ ok: false, text: messageOf(err, "The heading couldn't be measured") });
+    }
+  }
   const otherStations = stations.filter((st) => st.terminal_id !== terminalId);
   const hint = CONNECTIONS.find((c) => c.value === terminal.connection)?.hint;
 
@@ -226,8 +317,10 @@ export default function PrinterSettingsPage() {
     try {
       const result = await checkBridge();
       setWindowsPrinters(result.printers);
+      setBridgeState({ ok: true, text: `Print bridge ${result.version} is connected on this computer.` });
       setMessage({ ok: true, text: `Print bridge ${result.version} is connected.` });
     } catch (err) {
+      setBridgeState({ ok: false, text: messageOf(err, "The print bridge isn't answering") });
       setMessage({ ok: false, text: messageOf(err, "The bridge didn't answer") });
     }
   }
@@ -350,6 +443,22 @@ export default function PrinterSettingsPage() {
             <Field label="Printer model" htmlFor="printer-model">
               <input id="printer-model" className={inputClass} placeholder="e.g. Epson TM-T82" value={terminal.printer_model} onChange={(e) => set("printer_model", e.target.value)} />
             </Field>
+            {!toStation && (
+              <Field label="Printer type" htmlFor="printer-type" hint={PRINTER_TYPES.find((p) => p.value === terminal.printer_type)?.hint}>
+                <select id="printer-type" className={inputClass} value={terminal.printer_type} onChange={(e) => chooseType(e.target.value as PrinterType)}>
+                  {PRINTER_TYPES.map((p) => (
+                    <option key={p.value} value={p.value}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+                {terminal.printer_type === "a4" && !A4_OK.includes(terminal.connection) && (
+                  <p role="alert" className="mt-1 text-sm text-error">
+                    An A4 printer needs its Windows driver. Choose &quot;USB printer, through the print bridge&quot; or the browser print dialog.
+                  </p>
+                )}
+              </Field>
+            )}
             <Field label="Connection type" htmlFor="connection" hint={hint}>
               <select id="connection" className={inputClass} value={terminal.connection} onChange={(e) => set("connection", e.target.value as PrinterConnection)}>
                 {CONNECTIONS.map((c) => (
@@ -422,18 +531,44 @@ export default function PrinterSettingsPage() {
 
             {!toStation && (
               <>
-            <Field label="Paper width" htmlFor="paper">
-              <select id="paper" className={inputClass} value={terminal.paper_mm} onChange={(e) => choosePaper(Number(e.target.value) as 58 | 80)}>
-                <option value={80}>80 mm (3 inch)</option>
-                <option value={58}>58 mm (2 inch)</option>
-              </select>
-            </Field>
-            <Field label="Printable width (mm)" htmlFor="printable" hint="Usually 72 mm on 80 mm paper. Check your printer's specification.">
-              <input id="printable" type="number" className={inputClass} value={terminal.printable_mm} onChange={(e) => set("printable_mm", Number(e.target.value))} />
-            </Field>
-            <Field label="Characters per line" htmlFor="chars" hint="48 or 42 on 80 mm, 32 on 58 mm. If lines wrap on paper, lower this.">
+            {thermal && (
+              <>
+                <Field label="Paper width" htmlFor="paper">
+                  <select id="paper" className={inputClass} value={terminal.paper_mm} onChange={(e) => choosePaper(Number(e.target.value) as 58 | 80)}>
+                    <option value={80}>80 mm (3 inch)</option>
+                    <option value={58}>58 mm (2 inch)</option>
+                  </select>
+                </Field>
+                <Field label="Printable width (mm)" htmlFor="printable" hint="Usually 72 mm on 80 mm paper. Check your printer's specification.">
+                  <input id="printable" type="number" className={inputClass} value={terminal.printable_mm} onChange={(e) => set("printable_mm", Number(e.target.value))} />
+                </Field>
+              </>
+            )}
+            <Field
+              label="Characters per line"
+              htmlFor="chars"
+              hint={
+                dotMatrix
+                  ? "At 10 characters per inch: 40 on 4-inch stationery, 80 on 8-inch, up to 136 on a wide carriage. If lines wrap on paper, lower this."
+                  : thermal
+                    ? "48 or 42 on 80 mm, 32 on 58 mm. If lines wrap on paper, lower this."
+                    : "Up to 100 across A4 in Courier."
+              }
+            >
               <input id="chars" type="number" className={inputClass} value={terminal.chars_per_line} onChange={(e) => set("chars_per_line", Number(e.target.value))} />
             </Field>
+            {dotMatrix && (
+              <Field
+                label="Printer language"
+                htmlFor="dm-protocol"
+                hint="Epson ESC/P suits Epson LX, FX and LQ and printers that emulate them (TVS, Wep and most others have an Epson mode). Plain text sends no codes at all, for anything else."
+              >
+                <select id="dm-protocol" className={inputClass} value={terminal.dot_matrix_protocol} onChange={(e) => set("dot_matrix_protocol", e.target.value as TerminalPrinterSettings["dot_matrix_protocol"])}>
+                  <option value="escp">Epson ESC/P (bold and double-width name and total)</option>
+                  <option value="text">Plain text (no printer codes)</option>
+                </select>
+              </Field>
+            )}
             <Field label="Character encoding" htmlFor="encoding">
               <select id="encoding" className={inputClass} value={terminal.encoding} onChange={(e) => set("encoding", e.target.value as TerminalPrinterSettings["encoding"])}>
                 <option value="cp437">CP437 (most printers)</option>
@@ -447,18 +582,102 @@ export default function PrinterSettingsPage() {
               </>
             )}
           </div>
+          <div className="flex flex-col gap-1 rounded-lg border border-border p-3">
+            <label htmlFor="direct-print" className={`flex items-center gap-2 text-sm font-medium ${SILENT.includes(terminal.connection) ? "" : "text-fg-muted"}`}>
+              <input
+                id="direct-print"
+                type="checkbox"
+                checked={terminal.direct_print}
+                disabled={!SILENT.includes(terminal.connection) && !terminal.direct_print}
+                onChange={(e) => set("direct_print", e.target.checked)}
+              />
+              Print directly to printer
+            </label>
+            <p className="text-xs text-fg-muted">
+              {SILENT.includes(terminal.connection)
+                ? "Every saved bill goes straight to this printer, with no print dialog or preview. If the printer or bridge isn't available, the bill stays saved and Retry Print or Print Using Dialog are offered."
+                : "Not available with the browser print dialog: a browser can't choose a printer or print without showing its dialog. Choose the print bridge, a direct USB or Bluetooth printer, or a counter printer first."}
+            </p>
+            {terminal.direct_print && !SILENT.includes(terminal.connection) && (
+              <p role="alert" className="text-sm text-error">
+                Turn this off or choose another connection: the browser dialog can&apos;t print directly.
+              </p>
+            )}
+          </div>
+
+          {dotMatrix && !toStation && (
+            <div className="flex flex-col gap-3 rounded-lg border border-border p-3">
+              <label htmlFor="continuous" className={`flex items-center gap-2 text-sm font-medium ${continuousOk ? "" : "text-fg-muted"}`}>
+                <input
+                  id="continuous"
+                  type="checkbox"
+                  checked={terminal.continuous_paper}
+                  disabled={!continuousOk && !terminal.continuous_paper}
+                  onChange={(e) => set("continuous_paper", e.target.checked)}
+                />
+                Dot-matrix continuous-paper mode
+              </label>
+              <p className="text-xs text-fg-muted">
+                {continuousOk
+                  ? "After each bill, the outlet heading for the next bill is printed, so the bill can be torn off at the tear bar without feeding the paper forward and back. The print bridge remembers whether a heading is on the paper."
+                  : "Needs the print bridge (USB or LAN printer through the bridge). The browser dialog, direct USB and Bluetooth can't tell whether the next bill's heading is on the paper, so they can't do this reliably."}
+              </p>
+              {terminal.continuous_paper && !continuousOk && (
+                <p role="alert" className="text-sm text-error">
+                  Choose a USB or LAN printer through the print bridge, or turn continuous paper off.
+                </p>
+              )}
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                {terminal.continuous_paper && (
+                  <Field label="Gap between bills (blank lines)" htmlFor="gap-lines" hint="Blank lines between a bill's last line and the next heading. Tear in this gap. 0 is allowed.">
+                    <input id="gap-lines" type="number" min={0} max={60} step={1} className={inputClass} value={terminal.gap_lines} onChange={(e) => set("gap_lines", Number(e.target.value))} />
+                  </Field>
+                )}
+                <Field
+                  label={terminal.continuous_paper ? "Feed after the next heading (lines)" : "Feed after each bill (lines)"}
+                  htmlFor="feed-lines"
+                  hint={terminal.continuous_paper ? "Brings the gap up to the tear bar. Work it out with the ruler." : "Blank lines so the bill clears the tear bar."}
+                >
+                  <input id="feed-lines" type="number" min={0} max={60} step={1} className={inputClass} value={terminal.feed_lines} onChange={(e) => set("feed_lines", Number(e.target.value))} />
+                </Field>
+                {terminal.continuous_paper && continuousOk && (
+                  <Field label="Lines to the tear bar (from the ruler)" htmlFor="tear-lines" hint="Print the tear-bar ruler below, then type the number at the tear bar.">
+                    <div className="flex gap-2">
+                      <input id="tear-lines" type="number" min={1} max={30} className={inputClass} value={tearLines} onChange={(e) => setTearLines(e.target.value)} />
+                      <Button size="sm" variant="outline" onClick={workOutFeed}>
+                        Work out feed
+                      </Button>
+                    </div>
+                  </Field>
+                )}
+              </div>
+              {feedHint && (
+                <p role={feedHint.ok ? "status" : "alert"} className={`text-sm ${feedHint.ok ? "text-success" : "text-error"}`}>
+                  {feedHint.text}
+                </p>
+              )}
+              {sharedLan.length > 0 && (
+                <p role="alert" className="text-sm text-warning">
+                  {sharedLan.map((o) => o.settings.terminal_name || "Another terminal").join(", ")} also drives this printer on continuous paper. If that&apos;s another computer, the two can&apos;t share the paper
+                  position: make one of them the print station and send the other&apos;s bills to it. Two browsers on this same computer are fine.
+                </p>
+              )}
+              {terminal.continuous_paper && continuousOk && <PaperStatus token={token} settings={terminal} calibrate />}
+            </div>
+          )}
+
           <div className="flex flex-wrap gap-x-6 gap-y-2">
-            <Toggle id="auto-print" label="Auto-print after finalizing a bill" checked={terminal.auto_print} onChange={(v) => set("auto_print", v)} />
+            {!terminal.direct_print && <Toggle id="auto-print" label="Auto-print after finalizing a bill" checked={terminal.auto_print} onChange={(v) => set("auto_print", v)} />}
             {!toStation && (
               <>
-                <Toggle id="auto-cut" label="Auto-cut" checked={terminal.auto_cut} onChange={(v) => set("auto_cut", v)} />
-                <Toggle id="show-logo" label="Print logo" checked={terminal.show_logo} onChange={(v) => set("show_logo", v)} />
-                <Toggle id="show-qr" label="Print QR code" checked={terminal.show_qr} onChange={(v) => set("show_qr", v)} />
+                {thermal && <Toggle id="auto-cut" label="Auto-cut" checked={terminal.auto_cut} onChange={(v) => set("auto_cut", v)} />}
+                {!dotMatrix && <Toggle id="show-logo" label="Print logo" checked={terminal.show_logo} onChange={(v) => set("show_logo", v)} />}
+                {!dotMatrix && <Toggle id="show-qr" label="Print QR code" checked={terminal.show_qr} onChange={(v) => set("show_qr", v)} />}
               </>
             )}
           </div>
           {toStation && (
-            <p className="text-sm text-fg-muted">Paper, logo and cutting come from the counter printer&apos;s own settings.</p>
+            <p className="text-sm text-fg-muted">Printer type, paper, logo, cutting and continuous paper come from the counter printer&apos;s own settings.</p>
           )}
 
           {UNATTENDED.includes(terminal.connection) && (
@@ -484,10 +703,17 @@ export default function PrinterSettingsPage() {
               <Field label="Pairing token" htmlFor="bridge-token" hint="Shown when the bridge starts. It's stored on this device only, never on the server.">
                 <input id="bridge-token" name="bridge-token" type="password" autoComplete="new-password" spellCheck={false} data-1p-ignore data-lpignore="true" className={inputClass} value={bridge.token} onChange={(e) => setBridge({ ...bridge, token: e.target.value })} />
               </Field>
-              <div>
-                <Button size="sm" variant="outline" onClick={testBridge}>
-                  Check connection
-                </Button>
+              <div className="flex flex-col gap-1">
+                <div>
+                  <Button size="sm" variant="outline" onClick={testBridge}>
+                    Check connection
+                  </Button>
+                </div>
+                {bridgeState && (
+                  <p role={bridgeState.ok ? "status" : "alert"} className={`text-sm ${bridgeState.ok ? "text-success" : "text-error"}`}>
+                    {bridgeState.text}
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -654,6 +880,7 @@ export default function PrinterSettingsPage() {
                   <th className="py-2 pr-4">Terminal</th>
                   <th className="py-2 pr-4">Printer</th>
                   <th className="py-2 pr-4">Connection</th>
+                  <th className="py-2 pr-4">Type</th>
                   <th className="py-2 pr-4">Paper</th>
                   <th className="py-2 pr-4">Auto-print</th>
                   <th className="py-2 pr-4">Updated</th>
@@ -668,8 +895,11 @@ export default function PrinterSettingsPage() {
                     </td>
                     <td className="py-2 pr-4">{t.settings.printer_name || t.settings.printer_model || "—"}</td>
                     <td className="py-2 pr-4">{CONNECTIONS.find((c) => c.value === t.settings.connection)?.label ?? t.settings.connection}</td>
-                    <td className="py-2 pr-4">{t.settings.paper_mm} mm</td>
-                    <td className="py-2 pr-4">{t.settings.auto_print ? "Yes" : "No"}</td>
+                    <td className="py-2 pr-4">
+                      {t.settings.printer_type === "dot_matrix" ? `Dot-matrix${t.settings.continuous_paper ? ", continuous" : ""}` : t.settings.printer_type === "a4" ? "A4" : "Thermal"}
+                    </td>
+                    <td className="py-2 pr-4">{t.settings.printer_type === "thermal" ? `${t.settings.paper_mm} mm` : `${t.settings.chars_per_line} chars`}</td>
+                    <td className="py-2 pr-4">{t.settings.direct_print ? "Direct" : t.settings.auto_print ? "Yes" : "No"}</td>
                     <td className="whitespace-nowrap py-2 pr-4 text-fg-muted">{t.updated_at}</td>
                   </tr>
                 ))}

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Printer } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { getSession } from "@/lib/auth";
-import { deliver, getTerminalId, jobKeyOf, reportJob } from "@/lib/printing";
+import { deliver, getTerminalId, jobKeyOf, outcomeOf, reportJob } from "@/lib/printing";
 
 /** Printer Settings announces a save, so turning the station on or off takes effect at once. */
 export const PRINT_SETTINGS_CHANGED = "petropro-print-settings-changed";
@@ -66,8 +66,14 @@ export function PrintStationRunner() {
               setPrinted((n) => n + 1);
               setLast({ ok: true, text: `Printed bill ${job.bill_no}${job.kind === "duplicate" ? " (duplicate)" : ""}`, at: Date.now() });
             } catch (err) {
-              await reportJob(token, { job_id: job.id, status: "failed", error: reason(err) });
-              setLast({ ok: false, text: `Couldn't print bill ${job.bill_no}: ${reason(err)}`, at: Date.now() });
+              // An uncertain outcome goes back to the tablet as uncertain, so nobody resends it unchecked.
+              const outcome = outcomeOf(err);
+              await reportJob(token, { job_id: job.id, status: outcome, error: reason(err) });
+              setLast({
+                ok: false,
+                text: outcome === "uncertain" ? `Bill ${job.bill_no} may not have finished printing: ${reason(err)}` : `Couldn't print bill ${job.bill_no}: ${reason(err)}`,
+                at: Date.now(),
+              });
             }
           } else if (work.kind === "test") {
             try {

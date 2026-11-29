@@ -73,6 +73,7 @@ import type {
   LegacyImportReport,
   LegacyRefreshJob,
   VehicleNearMatchPage,
+  PaperBytes,
   PrintJob,
   PrintJobStatus,
   PrintStation,
@@ -667,11 +668,20 @@ export const api = {
   requestPrint: (token: string, billNo: number, body: { request_key: string; terminal_id: string }) =>
     request<PrintPayload>(`/bills/${billNo}/print-jobs`, { method: "POST", token, body }),
 
-  retryPrintJob: (token: string, jobId: number, body: { terminal_id: string; connection?: string }) =>
+  /** `confirm_not_printed`: the cashier checked the printer after an uncertain outcome. */
+  retryPrintJob: (token: string, jobId: number, body: { terminal_id: string; connection?: string; confirm_not_printed?: boolean }) =>
     request<PrintPayload>(`/print-jobs/${jobId}/retry`, { method: "POST", token, body }),
 
   reportPrintJob: (token: string, jobId: number, status: PrintJobStatus, error: string | null) =>
     request<PrintJob>(`/print-jobs/${jobId}`, { method: "PATCH", token, body: { status, error: error ?? undefined } }),
+
+  /** The cashier saying a print dialog was cancelled, or nothing came out of it. */
+  markNotPrinted: (token: string, jobId: number) =>
+    request<PrintJob>(`/print-jobs/${jobId}`, { method: "PATCH", token, body: { status: "failed", not_printed: true } }),
+
+  /** Heading, "Prepare paper" and ruler bytes for continuous dot-matrix paper. Creates nothing. */
+  getPaperBytes: (token: string, body: { terminal_id: string } | { settings: TerminalPrinterSettings }) =>
+    request<PaperBytes>("/print/paper", { method: "POST", token, body }),
 
   listPrintStations: (token: string) => request<PrintStation[]>("/print/stations", { token }),
 

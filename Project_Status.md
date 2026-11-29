@@ -49,6 +49,15 @@ data has none, `customers.due_amount` doesn't reconcile with the 3-month ledger 
   `tech_subscriptions`, provider plan checks in `tech_provider_checks`. Holds no real account details
   until a super admin enters them. Provider checks need `VERCEL_API_TOKEN`, `VERCEL_TEAM_ID` and
   `GITHUB_TOKEN` on the API server.
+- **Bill printing by printer type** (2026-11-29). Thermal ESC/POS is the default and is unchanged
+  ([docs/THERMAL_PRINTING.md](docs/THERMAL_PRINTING.md)). Also new:
+  - Dot-matrix continuous paper: each bill prints the next bill's outlet heading after a gap, so it
+    tears at the tear bar. The print bridge (1.1.0) keeps track of whether a heading is loaded.
+  - "Print directly to printer", A4 through the Windows driver, and print outcomes the screen can
+    stand behind (`uncertain`, and "It didn't print" for the browser dialog).
+  - Design, setup and calibration are in [docs/DOT_MATRIX_PRINTING.md](docs/DOT_MATRIX_PRINTING.md).
+- **Live as of 2026-11-29:** PRs #20, #21 and #23 (reports for operators, bill numbering, the Purchase
+  Order "Restrict the station from adding other items" checkbox), deployed with local `flyctl` and Vercel.
 - `daily-prompts/` — informational chat-prompt log, not part of the application
 - `PetBro.zip` — original legacy application archive (source for `legacy/Workarea/`)
 - **`packages/shared-types`** — new this session. Wire-format types (`Item`, `Customer`, `Bill`,
@@ -162,6 +171,12 @@ data has none, `customers.due_amount` doesn't reconcile with the 3-month ledger 
 - **Google sign-in and revocable sessions (Sessions 24 and 25) are deployed** (API `v10`, 2026-11-04), but have
   only been checked live while signed out. A real Google sign-in and the refresh cookie being kept through
   Vercel still need confirming with a real login.
+- **Dot-matrix continuous paper has not been tried on a real printer.** It has automated tests and a
+  simulation through the real bridge to a fake LAN printer. The following are unverified:
+  - the tear position, ESC/P on paper, and the Windows A4 text script
+  - the new Printer Settings and paper panel screens in a browser
+  - the counter laptop's bridge, which must be updated to 1.1.0 before continuous paper works
+  The checklist is in `docs/DOT_MATRIX_PRINTING.md` section 7.
 - Customer portal tokens never expire, password login has no attempt limit, and temporary passwords
   have no forced change.
 - **The desktop kiosk launcher (Session 14) is still unverified beyond a clean

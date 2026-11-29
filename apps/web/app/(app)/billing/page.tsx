@@ -19,6 +19,7 @@ import { vehicleKey } from "@/lib/vehicles";
 import { billSeriesName, shownBillNo } from "@/lib/billNumber";
 import { useRequireSession } from "@/lib/useSession";
 import { BillPrintActions } from "@/components/BillPrintActions";
+import { PaperStatus } from "@/components/PaperStatus";
 import { Card } from "@/components/Card";
 import { SectionLabel } from "@/components/SectionLabel";
 import { Combobox } from "@/components/ui/Combobox";
@@ -633,6 +634,9 @@ export default function BillingPage() {
             </button>
           </div>
         </div>
+
+        {/* Continuous dot-matrix paper only: whether the next bill's heading is loaded. */}
+        <PaperStatus token={session.token} />
 
         <DraftsQueueTable drafts={drafts} items={items} onResume={handleResumeDraft} onDelete={handleDeleteDraft} />
 

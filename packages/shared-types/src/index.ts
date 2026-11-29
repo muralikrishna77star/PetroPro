@@ -770,8 +770,19 @@ export interface VehicleNearMatchPage {
 export type PrinterConnection = "browser" | "bridge_lan" | "bridge_usb" | "webusb" | "bluetooth" | "station";
 export type PrinterEncoding = "ascii" | "cp437" | "cp858";
 export type PrintKind = "original" | "duplicate";
-/** "queued" is a job waiting for its print station to collect it. "pending" is being printed now. */
-export type PrintJobStatus = "queued" | "pending" | "sent" | "failed";
+/** "queued" is a job waiting for its print station to collect it. "pending" is being printed now.
+ *  "sent" means the printer, its Windows queue or the browser dialog accepted it, not that paper came
+ *  out. "uncertain" means it may or may not have printed: nothing resends it until someone checks. */
+export type PrintJobStatus = "queued" | "pending" | "sent" | "failed" | "uncertain";
+/** What kind of printer a terminal drives. Thermal is ESC/POS roll paper (every terminal before this
+ *  setting existed). Dot-matrix is continuous stationery, A4 a sheet printer with a Windows driver. */
+export type PrinterType = "thermal" | "dot_matrix" | "a4";
+/** How a dot-matrix printer is spoken to: Epson ESC/P (bold and double width), or plain text with
+ *  no control codes at all, which any line printer accepts. */
+export type DotMatrixProtocol = "escp" | "text";
+/** Whether the outlet heading for the next bill is on the paper in a dot-matrix printer. Kept by the
+ *  print bridge driving it. "unknown" follows a print whose outcome is uncertain. */
+export type PaperState = "ready" | "none" | "unknown";
 
 export interface ReceiptLogo {
   width: number;
@@ -830,6 +841,19 @@ export interface TerminalPrinterSettings {
   print_station: boolean;
   /** With connection "station": the terminal whose printer prints this one's bills. */
   station_id: string;
+  printer_type: PrinterType;
+  dot_matrix_protocol: DotMatrixProtocol;
+  /** Dot-matrix only: after each bill, print the next bill's outlet heading so the bill can be torn
+   *  off at the tear bar. Needs the print bridge, which keeps track of whether a heading is loaded. */
+  continuous_paper: boolean;
+  /** Blank lines between a bill's last line and the next bill's heading. 0 is allowed. */
+  gap_lines: number;
+  /** Blank lines fed after the last thing printed, to bring the tear point to the tear bar. In
+   *  continuous mode they follow the next heading, otherwise the bill. Found by calibration. */
+  feed_lines: number;
+  /** Every saved bill goes straight to the printer, with no dialog or preview. Needs a connection that
+   *  prints silently (bridge, direct USB or Bluetooth, or a counter printer). */
+  direct_print: boolean;
 }
 
 /** A terminal that prints for others, as other terminals see it. */
@@ -864,6 +888,22 @@ export type ReceiptBlock =
 export interface ReceiptDocument {
   width: number;
   blocks: ReceiptBlock[];
+  /** How many leading blocks are the static outlet heading (logo, name, address, contact, GSTIN).
+   *  Continuous paper prints these ahead of time, for the next bill. */
+  header_end?: number;
+}
+
+/** Bytes for keeping continuous dot-matrix paper ready, from POST /print/paper. None of them is a
+ *  bill: asking for them creates no bill, reserves no number and changes no stock or account. */
+export interface PaperBytes {
+  /** The outlet heading on its own, to put ahead of a bill when the paper has none. */
+  heading_base64: string;
+  /** The heading and the calibrated feed: what "Prepare paper" prints. */
+  prepare_base64: string;
+  /** Numbered lines for finding where the tear bar is. */
+  ruler_base64: string;
+  /** How many lines the heading takes, for working out the feed. */
+  heading_lines: number;
 }
 
 export interface PrintJob {
@@ -896,6 +936,9 @@ export interface PrintPayload {
   logo_width_mm: number | null;
   /** Set when the job went to a print station rather than to this terminal's own printer. */
   station: { id: string; name: string } | null;
+  /** Continuous dot-matrix paper: the heading the print bridge puts ahead of this job if the paper
+   *  in the printer has none. Null for every other printer. */
+  paper: { heading_base64: string } | null;
 }
 
 /** Close Day's sales for one business date (apps/api's services/closeDay.ts). */
