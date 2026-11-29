@@ -40,7 +40,7 @@ export default function CustomerOrdersPage() {
   const [vehicleNo, setVehicleNo] = useState("");
   // The customer's own vehicles, from the station's vehicle master.
   const [vehicles, setVehicles] = useState<{ vehicle_no: string }[]>([]);
-  const [allowExtraItems, setAllowExtraItems] = useState(false);
+  const [restrictExtraItems, setRestrictExtraItems] = useState(false);
   const [lineItemCode, setLineItemCode] = useState("");
   const lineItemCodeRef = useRef<HTMLInputElement>(null);
   const [lineQty, setLineQty] = useState("");
@@ -137,7 +137,7 @@ export default function CustomerOrdersPage() {
   function clearForm() {
     setLines([]);
     setVehicleNo("");
-    setAllowExtraItems(false);
+    setRestrictExtraItems(false);
     setLineQty("");
     setLineAmount("");
   }
@@ -150,7 +150,7 @@ export default function CustomerOrdersPage() {
     try {
       const order = await customerApi.createOrder(session.token, {
         lines,
-        allow_extra_items: allowExtraItems,
+        allow_extra_items: !restrictExtraItems,
         vehicle_no: vehicleNo.trim(),
       });
       setMessage(`Purchase order #${order.order_no} placed.`);
@@ -365,14 +365,14 @@ export default function CustomerOrdersPage() {
               <input
                 type="checkbox"
                 className="mt-0.5"
-                checked={allowExtraItems}
-                onChange={(e) => setAllowExtraItems(e.target.checked)}
+                checked={restrictExtraItems}
+                onChange={(e) => setRestrictExtraItems(e.target.checked)}
               />
               <span>
-                Allow the station to add other essential items when billing this order
+                Restrict the station from adding other items when billing this order
                 <span className="block text-xs text-fg-muted">
-                  For example engine oil or coolant the vehicle needs on the day. Leave unticked and the station can bill
-                  only the items listed above.
+                  Tick this and the station can bill only the items listed above. Leave it unticked and the station
+                  can also add essentials the vehicle needs on the day, such as engine oil or coolant.
                 </span>
               </span>
             </label>
