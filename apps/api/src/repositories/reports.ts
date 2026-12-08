@@ -1,5 +1,6 @@
 import { db } from "../db/client.js";
 import type { Bill } from "./bills.js";
+import { splitGst } from "./taxReports.js";
 
 export type Granularity = "day" | "week" | "month" | "quarter" | "half-year" | "year";
 
@@ -88,6 +89,9 @@ export interface GstSummaryRow {
   bucket: string;
   tax_percent: number;
   taxable_value: number;
+  /** Half the tax each (see taxReports.ts splitGst): every sale is intra-state. */
+  cgst: number;
+  sgst: number;
   tax_amount: number;
   total: number;
 }
@@ -241,7 +245,7 @@ export const reportsRepo = {
 
   gstSummary(from: string, to: string, granularity: Granularity): GstSummaryRow[] {
     const bucket = bucketExpr("b.bill_date", granularity);
-    return db
+    const rows = db
       .prepare(
         `SELECT ${bucket} AS bucket, bl.tax_percent,
                 SUM(bl.amount - bl.tax_amount) AS taxable_value,
@@ -253,7 +257,13 @@ export const reportsRepo = {
          GROUP BY bucket, bl.tax_percent
          ORDER BY bucket, bl.tax_percent`,
       )
-      .all(from, to) as unknown as GstSummaryRow[];
+      .all(from, to) as unknown as Omit<GstSummaryRow, "cgst" | "sgst">[];
+    const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+    return rows.map((r) => {
+      const tax = round2(r.tax_amount);
+      const total = round2(r.total);
+      return { bucket: r.bucket, tax_percent: r.tax_percent, taxable_value: round2(total - tax), ...splitGst(tax), tax_amount: tax, total };
+    });
   },
 
   /** Opening/purchases/consumption/closing per item, bucketed by period — unlike stockRepo's raw

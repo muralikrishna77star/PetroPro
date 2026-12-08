@@ -69,7 +69,18 @@ Source-availability key: 🟢 program source survives · 🟡 report layout only
 
 | Legacy menu item | Legacy target | Source | Modern feature | Phase |
 | --- | --- | --- | --- | --- |
-| Daily/Periodic/Yearly Tax & GST reports (6 menu items) | `itemrepv`/`rep_dvs`/`rep_mvs`/`rep_yvr`/`rep_dgst`/`rep_gst` | 🟡 DVS/PVS/YVS/DWVS family | `/reports` → gst, with day/month/year granularity + Excel export — one flexible report replaces six fixed legacy ones | 3 |
+| Daily ItemWise VAT Report | `itemrepv` | 🟡 IWR11V + compiled code in `PETBILL.PJT` | `/reports` → Item-wise Tax / GST Report (`GET /reports/tax/items`), group subtotals as IWR11V | 3 |
+| Day Tax Report, Type 1 / Type 2 | `rep_dvs` / `rep_dvs1` | 🟡 DWVS / DWVS1 + compiled SQL in `PETBILL.PJT` | `/reports` → Day Tax / Daily GST Report, bill-wise (`GET /reports/tax/bills`); one table carries both types' columns | 3 |
+| Periodic Tax Summary | `rep_mvs` | 🟡 MWVS + compiled code | `/reports` → Day-wise Tax / GST Summary (`GET /reports/tax/daily`) | 3 |
+| Yearly Tax Summary | `rep_yvr` | 🟡 YVS + compiled code | `/reports` → Yearly Tax Summary, financial-year picker (`GET /reports/tax/monthly`) | 3 |
+| Daily GST Report / Daywise GST Summary | `rep_dgst` / `rep_gst` | ⚪ menu entries only: no program was ever written | Served by the bill-wise and day-wise reports above, which carry CGST/SGST columns | 3 |
+
+Every legacy report asks "VAT %": 0 means every taxed line (`TAX_AMT > 0`), any other figure that
+rate only; the modern rate filter keeps that and adds "Non-GST only" and "All items". Petbill's bill
+tables never gained SGST/CGST columns (IWGSTREP.PRG expects them and can't run against the live
+tables), so CGST and SGST are each half of the line's tax: all sales are intra-state, no IGST. The
+old rate-wise GST Summary (`/reports/gst`) stays, now with CGST/SGST and fuel labelled Non-GST.
+All four tax reports and the GST Summary download as Excel (`/reports/tax/<kind>.xlsx`).
 
 ### Utilities
 
