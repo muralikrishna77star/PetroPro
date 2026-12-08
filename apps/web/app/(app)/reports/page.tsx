@@ -1,6 +1,7 @@
 "use client";
 
 import { CustomerVehicleReports } from "@/components/CustomerVehicleReports";
+import { TaxReportTable, rateLabel } from "@/components/TaxReportTable";
 
 import { Fragment, useEffect, useState } from "react";
 import {
@@ -17,7 +18,7 @@ import {
   type Bill,
   type VehicleSalesRow,
   type FleetCardSalesRow,
-  type GstSummaryRow,
+  type TaxRateFilter,
   type StockRow,
   type StockSummaryRow,
   type Purchase,
@@ -42,6 +43,10 @@ type ReportType =
   | "vehicles"
   | "fleet-cards"
   | "gst"
+  | "tax-bills"
+  | "tax-items"
+  | "tax-daily"
+  | "tax-yearly"
   | "stock-summary"
   | "stock"
   | "purchases"
@@ -57,7 +62,11 @@ const REPORT_LABELS: Record<ReportType, string> = {
   bills: "Bill Register",
   vehicles: "Vehicle-wise Sales",
   "fleet-cards": "Fleet Card Sales",
-  gst: "GST Summary",
+  gst: "GST Summary (rate-wise)",
+  "tax-bills": "Day Tax / Daily GST Report (bill-wise)",
+  "tax-items": "Item-wise Tax / GST Report",
+  "tax-daily": "Day-wise Tax / GST Summary",
+  "tax-yearly": "Yearly Tax Summary (month-wise)",
   "stock-summary": "Stock Report — Group-wise",
   stock: "Stock Day-book",
   purchases: "Purchases",
@@ -74,6 +83,20 @@ const GRANULARITY_LABELS: Record<Granularity, string> = {
   "half-year": "Half Yearly",
   year: "Yearly",
 };
+
+/** Petbill's Tax Reports menu, in its order; shown as their own group in the report picker. */
+const TAX_REPORTS: ReportType[] = ["tax-items", "tax-bills", "tax-daily", "tax-yearly", "gst"];
+
+/** The API path for each of Petbill's tax reports (the GST Summary has its own). */
+const TAX_KIND = { "tax-bills": "bills", "tax-items": "items", "tax-daily": "daily", "tax-yearly": "monthly" } as const;
+type TaxReportType = keyof typeof TAX_KIND;
+const isTaxReport = (t: ReportType): t is TaxReportType => t in TAX_KIND;
+
+/** The financial year (April to March) a date falls in, by its starting year. */
+function finYearOf(date: string): number {
+  const [year, month] = date.split("-").map(Number);
+  return month >= 4 ? year : year - 1;
+}
 
 function todayStr() {
   return new Date().toISOString().slice(0, 10);
@@ -97,6 +120,9 @@ export default function ReportsPage() {
   const [customerMileage, setCustomerMileage] = useState<{ code: string; from: string; to: string; vehicle: string; run: number } | null>(null);
   const [statement, setStatement] = useState<CustomerStatement | null>(null);
   const [vehicleReport, setVehicleReport] = useState<MileageReport | null>(null);
+  // Petbill's "VAT %" prompt: 0 there meant every taxed line, which is "taxable" here.
+  const [taxRate, setTaxRate] = useState<string>("taxable");
+  const [finYear, setFinYear] = useState<number>(finYearOf(todayStr()));
   const [vehicleMatch, setVehicleMatch] = useState<"exact" | "contains">("exact");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -105,7 +131,10 @@ export default function ReportsPage() {
   // date — bills post against that date, so it's the last date data actually exists for.
   useEffect(() => {
     if (!session) return;
-    api.getBusinessDate(session.token).then((r) => setTo(r.date)).catch(() => undefined);
+    api.getBusinessDate(session.token).then((r) => {
+      setTo(r.date);
+      setFinYear(finYearOf(r.date));
+    }).catch(() => undefined);
     // Only needed to tell fuel items (Petrol/Diesel — 3-decimal litre quantities) apart from
     // everything else when rounding Qty columns below.
     api.listItems(session.token).then(setItems).catch(() => undefined);
@@ -120,6 +149,14 @@ export default function ReportsPage() {
   const needsItemFilter = reportType === "stock" || reportType === "stock-summary" || reportType === "purchases";
   const needsVehicle = reportType === "mileage";
   const isStatement = reportType === "customer-statement";
+  const isYearly = reportType === "tax-yearly";
+  // Yearly Tax Summary asks for a financial year, as Petbill's did, rather than two dates.
+  const range = isYearly ? { from: `${finYear}-04-01`, to: `${finYear + 1}-03-31` } : { from, to };
+  const rateFilter: TaxRateFilter = taxRate === "taxable" || taxRate === "all" ? taxRate : Number(taxRate);
+  // The rates items actually carry, plus 0 for petrol/diesel (outside GST).
+  const taxRates = [...new Set([0, ...items.map((i) => i.tax_percent)])].sort((a, b) => a - b);
+  const currentFinYear = finYearOf(todayStr());
+  const finYears = Array.from({ length: currentFinYear - 2016 }, (_, i) => currentFinYear - i);
   const statementQuery: CustomerStatementQuery = {
     from,
     to,
@@ -160,6 +197,17 @@ export default function ReportsPage() {
           break;
         case "gst":
           setRows(await api.getGstSummary(session.token, from, to, granularity));
+          break;
+        case "tax-bills":
+        case "tax-items":
+        case "tax-daily":
+        case "tax-yearly":
+          if (!range.from || !range.to || range.from > range.to) {
+            setError("Choose valid From and To dates");
+            setRows([]);
+            return;
+          }
+          setRows(await api.getTaxReport(session.token, TAX_KIND[reportType], range.from, range.to, rateFilter));
           break;
         case "stock-summary":
           setRows(await api.getStockSummary(session.token, from, to, granularity, itemCode || undefined));
@@ -224,19 +272,50 @@ export default function ReportsPage() {
               className="rounded-lg border border-border px-3 py-1.5 text-sm  bg-bg-elevated"
               value={reportType}
               onChange={(e) => {
-                setReportType(e.target.value as ReportType);
+                const next = e.target.value as ReportType;
+                setReportType(next);
                 setRows([]);
                 setStatement(null);
+                // Petbill's Day Tax and Item-wise VAT reports were for one date.
+                if (next === "tax-bills" || next === "tax-items") setFrom(to);
               }}
             >
-              {Object.entries(REPORT_LABELS).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
+              <optgroup label="Sales, stock & customers">
+                {(Object.keys(REPORT_LABELS) as ReportType[])
+                  .filter((value) => !TAX_REPORTS.includes(value))
+                  .map((value) => (
+                    <option key={value} value={value}>
+                      {REPORT_LABELS[value]}
+                    </option>
+                  ))}
+              </optgroup>
+              <optgroup label="Tax reports">
+                {TAX_REPORTS.map((value) => (
+                  <option key={value} value={value}>
+                    {REPORT_LABELS[value]}
+                  </option>
+                ))}
+              </optgroup>
             </select>
           </div>
 
+          {isYearly ? (
+            <div>
+              <label htmlFor="fin-year" className="mb-1 block text-xs font-medium text-fg-muted">Financial year</label>
+              <select
+                id="fin-year"
+                className="rounded-lg border border-border px-3 py-1.5 text-sm  bg-bg-elevated"
+                value={finYear}
+                onChange={(e) => setFinYear(Number(e.target.value))}
+              >
+                {finYears.map((y) => (
+                  <option key={y} value={y}>
+                    {y}-{String(y + 1).slice(2)} (Apr {y} to Mar {y + 1})
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
           <>
               <div>
                 <label className="mb-1 block text-xs font-medium text-fg-muted">From</label>
@@ -261,6 +340,27 @@ export default function ReportsPage() {
                 />
               </div>
           </>
+          )}
+
+          {isTaxReport(reportType) && (
+            <div>
+              <label htmlFor="tax-rate" className="mb-1 block text-xs font-medium text-fg-muted">Tax rate</label>
+              <select
+                id="tax-rate"
+                className="rounded-lg border border-border px-3 py-1.5 text-sm  bg-bg-elevated"
+                value={taxRate}
+                onChange={(e) => setTaxRate(e.target.value)}
+              >
+                <option value="taxable">All taxed items</option>
+                {taxRates.map((r) => (
+                  <option key={r} value={String(r)}>
+                    {r === 0 ? "Non-GST only (petrol, diesel)" : `${rateLabel(r)} only`}
+                  </option>
+                ))}
+                <option value="all">All items (incl. non-GST)</option>
+              </select>
+            </div>
+          )}
 
           {needsGranularity && (
             <div>
@@ -370,7 +470,22 @@ export default function ReportsPage() {
                   api.gstExcelUrl(from, to, granularity),
                   session.token,
                   `gst-summary-${from}-to-${to}.xlsx`,
-                )
+                ).catch(() => setError("Couldn't download the Excel file"))
+              }
+              className="rounded-lg border border-border px-3 py-1.5 text-sm "
+            >
+              Download Excel
+            </button>
+          )}
+
+          {isTaxReport(reportType) && (
+            <button
+              onClick={() =>
+                downloadAuthed(
+                  api.taxExcelUrl(TAX_KIND[reportType], range.from, range.to, rateFilter),
+                  session.token,
+                  `${reportType}-${range.from}-to-${range.to}.xlsx`,
+                ).catch(() => setError("Couldn't download the Excel file"))
               }
               className="rounded-lg border border-border px-3 py-1.5 text-sm "
             >
@@ -419,7 +534,15 @@ export default function ReportsPage() {
             </> : <p className="text-sm text-fg-muted">Select a customer and dates, then run the mileage statement.</p>) : <StatementPreview statement={statement} />
           ) : (
             <>
-              <ReportTable reportType={reportType} rows={rows} items={items} />
+              {TAX_REPORTS.includes(reportType) ? (
+                rows.length === 0 ? (
+                  <p className="text-sm text-fg-muted">No data. Choose a report and click &ldquo;Run report&rdquo;.</p>
+                ) : (
+                  <TaxReportTable kind={reportType as "gst" | TaxReportType} rows={rows} />
+                )
+              ) : (
+                <ReportTable reportType={reportType} rows={rows} items={items} />
+              )}
               {reportType === "mileage" && vehicleReport && <MileageTotals report={vehicleReport} />}
             </>
           )}
@@ -553,15 +676,6 @@ function ReportTable({ reportType, rows, items }: { reportType: ReportType; rows
         <Table
           headers={["Fleet card", "Bills", "Amount"]}
           rows={data.map((r) => [r.fleet_card, r.bill_count, money(r.amount)])}
-        />
-      );
-    }
-    case "gst": {
-      const data = rows as GstSummaryRow[];
-      return (
-        <Table
-          headers={["Period", "Tax %", "Taxable value", "Tax amount", "Total"]}
-          rows={data.map((r) => [r.bucket, `${r.tax_percent}%`, money(r.taxable_value), money(r.tax_amount), money(r.total)])}
         />
       );
     }

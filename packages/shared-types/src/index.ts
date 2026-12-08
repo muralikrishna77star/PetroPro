@@ -419,8 +419,62 @@ export interface GstSummaryRow {
   bucket: string;
   tax_percent: number;
   taxable_value: number;
+  /** Half the tax each: every sale is intra-state, so there is no IGST. */
+  cgst: number;
+  sgst: number;
   tax_amount: number;
   total: number;
+}
+
+/** Which bill lines a tax report covers, as Petbill's "VAT %" prompt chose them: `taxable` is
+ *  Petbill's 0 (every line that carried tax), a number one rate. `0` picks the untaxed lines
+ *  (petrol and diesel, which are outside GST) and `all` takes every line. */
+export type TaxRateFilter = "taxable" | "all" | number;
+
+/** CGST/SGST figures every tax report row carries. */
+export interface TaxFigures {
+  taxable_value: number;
+  cgst: number;
+  sgst: number;
+  tax_amount: number;
+  total: number;
+}
+
+/** One taxed bill line: Petbill's Day Tax Report (DWVS / DWVS1) and the Daily GST Report. */
+export interface TaxBillLineRow extends TaxFigures {
+  bill_no: number;
+  bill_number: number | null;
+  bill_series: string | null;
+  bill_date: string;
+  payment_type: string;
+  customer_code: string | null;
+  vehicle_no: string | null;
+  item_code: string;
+  item_name: string;
+  hsn_code: string | null;
+  qty: number;
+  rate_pretax: number;
+  rate: number;
+  tax_percent: number;
+}
+
+/** Item-wise tax, with its group: Petbill's Daily ItemWise VAT Report (IWR11V) and GST Item
+ *  Wise Sales Report (IWGSTREP). */
+export interface TaxItemRow extends TaxFigures {
+  group_code: string | null;
+  group_name: string | null;
+  item_code: string;
+  item_name: string;
+  hsn_code: string | null;
+  tax_percent: number;
+  qty: number;
+}
+
+/** One day (Periodic Tax Summary, MWVS; Daywise GST Summary) or one month (Yearly Tax Summary,
+ *  YVS). `bucket` is YYYY-MM-DD or YYYY-MM. */
+export interface TaxPeriodRow extends TaxFigures {
+  bucket: string;
+  bill_count: number;
 }
 
 export interface Tenant {

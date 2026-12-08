@@ -5,6 +5,8 @@ import { purchasesRepo } from "../repositories/purchases.js";
 import { getCustomerLedger } from "../services/ledger.js";
 import { getMileageReport } from "../services/mileageReport.js";
 import { generateGstSummaryExcel } from "../services/gstExcel.js";
+import { taxReportsRepo, parseRateFilter } from "../repositories/taxReports.js";
+import { taxReportExcel, type TaxReportKind } from "../services/taxReportExcel.js";
 import { getCustomerStatement } from "../services/customerStatement.js";
 import { generateCustomerStatementPdf } from "../services/customerStatementPdf.js";
 
@@ -20,6 +22,30 @@ interface StatementQuery {
   vehicle_no?: string;
   group_by_vehicle?: string;
   with_opening?: string;
+}
+
+interface TaxQuery {
+  from?: string;
+  to?: string;
+  rate?: string;
+}
+
+const TAX_REPORT_KINDS: TaxReportKind[] = ["bills", "items", "daily", "monthly"];
+
+function isDate(value: string | undefined): value is string {
+  return !!value && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T00:00:00Z`))
+    && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+}
+
+/** Tax reports need both dates, in order, and a rate filter they understand: an empty report
+ *  from a mistyped date would read as "no tax that day". */
+function taxQuery(query: TaxQuery): { from: string; to: string; rate: NonNullable<ReturnType<typeof parseRateFilter>> } | string {
+  if (!isDate(query.from) || !isDate(query.to) || query.from > query.to) {
+    return "Choose valid From and To dates in chronological order";
+  }
+  const rate = parseRateFilter(query.rate);
+  if (rate === undefined) return "rate must be taxable, all, or a tax percentage";
+  return { from: query.from, to: query.to, rate };
 }
 
 const GRANULARITIES: Granularity[] = ["day", "week", "month", "quarter", "half-year", "year"];
@@ -102,6 +128,39 @@ export default async function reportRoutes(fastify: FastifyInstance) {
         .header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         .header("Content-Disposition", `attachment; filename="gst-summary-${from}-to-${to}.xlsx"`)
         .send(buffer);
+    },
+  );
+
+  // Petbill's Tax Reports menu — see repositories/taxReports.ts for which legacy report each is.
+  fastify.get<{ Params: { kind: string }; Querystring: TaxQuery }>(
+    "/reports/tax/:kind",
+    { preHandler: reportViewers },
+    async (request, reply) => {
+      const excel = request.params.kind.endsWith(".xlsx");
+      const kind = request.params.kind.replace(/\.xlsx$/, "") as TaxReportKind;
+      if (!TAX_REPORT_KINDS.includes(kind)) {
+        return reply.code(404).send({ error: "Tax report must be bills, items, daily or monthly" });
+      }
+      const query = taxQuery(request.query);
+      if (typeof query === "string") return reply.code(400).send({ error: query });
+      const { from, to, rate } = query;
+      if (excel) {
+        const { buffer, filename } = await taxReportExcel(kind, from, to, rate);
+        return reply
+          .header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+          .header("Content-Disposition", `attachment; filename="${filename}"`)
+          .send(buffer);
+      }
+      switch (kind) {
+        case "bills":
+          return taxReportsRepo.billLines(from, to, rate);
+        case "items":
+          return taxReportsRepo.items(from, to, rate);
+        case "daily":
+          return taxReportsRepo.periods(from, to, "day", rate);
+        case "monthly":
+          return taxReportsRepo.periods(from, to, "month", rate);
+      }
     },
   );
 

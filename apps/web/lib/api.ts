@@ -27,6 +27,10 @@ import type {
   GroupItemSalesRow,
   GroupSalesRow,
   GstSummaryRow,
+  TaxBillLineRow,
+  TaxItemRow,
+  TaxPeriodRow,
+  TaxRateFilter,
   HsnSalesRow,
   Item,
   ItemInput,
@@ -123,6 +127,10 @@ export type {
   GroupItemSalesRow,
   GroupSalesRow,
   GstSummaryRow,
+  TaxBillLineRow,
+  TaxItemRow,
+  TaxPeriodRow,
+  TaxRateFilter,
   HsnSalesRow,
   Item,
   ItemInput,
@@ -581,6 +589,23 @@ export const api = {
 
   gstExcelUrl: (from: string, to: string, granularity: Granularity) =>
     `${API_URL}/reports/gst.xlsx?from=${from}&to=${to}&granularity=${granularity}`,
+
+  /** Petbill's Tax Reports menu: `bills` Day Tax Report, `items` Item-wise, `daily` Periodic
+   *  (day-wise) and `monthly` Yearly (month-wise) summaries. */
+  getTaxReport: <K extends "bills" | "items" | "daily" | "monthly">(
+    token: string,
+    kind: K,
+    from: string,
+    to: string,
+    rate: TaxRateFilter,
+  ) =>
+    request<K extends "bills" ? TaxBillLineRow[] : K extends "items" ? TaxItemRow[] : TaxPeriodRow[]>(
+      `/reports/tax/${kind}?${new URLSearchParams({ from, to, rate: String(rate) })}`,
+      { token },
+    ),
+
+  taxExcelUrl: (kind: "bills" | "items" | "daily" | "monthly", from: string, to: string, rate: TaxRateFilter) =>
+    `${API_URL}/reports/tax/${kind}.xlsx?${new URLSearchParams({ from, to, rate: String(rate) })}`,
 
   getTenant: (token: string) => request<Tenant>("/tenant", { token }),
 
