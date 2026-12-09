@@ -2130,4 +2130,9 @@ Readings need a connection (no offline queue).
 scratch DB: 304 readings over 31 days, photos render and read correctly, day view checked through the API.
 Not tried in a browser.
 
-**State:** not committed when this entry was written.
+**State:** PR #27 merged as `57f5c9e` and deployed on 2026-12-09 from a clean worktree.
+- **Fly volume snapshot first:** `vs_V7Jaakw3NxRJsjOl7g9OZ` (5-day retention).
+- **API:** release `v31`. Roll back to `v30`.
+- **Web:** `dpl_DVxS7mNz6T5EQGZJtEnLk2GLK3ZW`.
+- **Live checks, signed out only:** health 200; /pumps/template and POST /pumps/setup 401; station domain's Settings bundle
+  has the starter layout.
