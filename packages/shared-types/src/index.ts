@@ -73,6 +73,14 @@ export interface PumpNozzleInput {
   active?: boolean;
 }
 
+/** One pump of a layout created in one go (Settings' starter layout). Blank values are for the
+ *  owner to fill in; the API refuses the layout until every nozzle has a fuel and a meter figure. */
+export interface PumpLayoutPump {
+  code: string;
+  name: string;
+  nozzles: { nozzle_no: string; item_code: string | null; opening_meter: number | null }[];
+}
+
 export interface PumpReading {
   id: number;
   nozzle_id: number;

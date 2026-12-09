@@ -3,13 +3,20 @@ import path from "node:path";
 const apiPublicUrl = process.env.API_PUBLIC_URL ?? `http://localhost:${process.env.PORT ?? 4000}`;
 const dbPath = process.env.DB_PATH ?? path.resolve(process.cwd(), "data", "petropro.db");
 
+function pumpPhotoDirFor(db: string): string {
+  const base = path.basename(db, path.extname(db));
+  return path.join(path.dirname(path.resolve(db)), base === "petropro" ? "pump-photos" : `${base}-pump-photos`);
+}
+
 export const config = {
   port: Number(process.env.PORT ?? 4000),
   host: process.env.HOST ?? "0.0.0.0",
   jwtSecret: process.env.JWT_SECRET ?? "petropro-dev-secret-change-me",
   dbPath,
-  // Pump meter photos (services/pumpPhotos.ts): files beside the database, on the same volume.
-  pumpPhotoDir: process.env.PUMP_PHOTO_DIR ?? path.join(path.dirname(path.resolve(dbPath)), "pump-photos"),
+  // Pump meter photos (services/pumpPhotos.ts): files beside the database, on the same volume. The
+  // station's own petropro.db uses pump-photos; any other database (demo.db) gets its own folder,
+  // so demo photos never mix with a real station's.
+  pumpPhotoDir: process.env.PUMP_PHOTO_DIR ?? pumpPhotoDirFor(dbPath),
   // Backups the daily automatic backup keeps (services/backup.ts); older ones are deleted. The
   // data volume is small, so one by default. Never below 1: the backup just taken always stays.
   backupRetention: Math.max(1, Math.floor(Number(process.env.BACKUP_RETENTION ?? 1)) || 1),

@@ -1,17 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { pumpsRepo, type NozzleInput } from "../repositories/pumps.js";
-import { itemsRepo } from "../repositories/items.js";
+import { createPumpLayout, nozzleProblem, SetupError, suggestPumpLayout } from "../services/pumpSetup.js";
 import { auditLogsRepo } from "../repositories/auditLogs.js";
-
-/** What's wrong with a nozzle as entered, or null. */
-function nozzleProblem(input: Partial<NozzleInput>): string | null {
-  if (!input.nozzle_no || !String(input.nozzle_no).trim()) return "Nozzle number is required";
-  if (!input.item_code || !itemsRepo.get(input.item_code)) return "Choose the fuel this nozzle dispenses";
-  if (typeof input.opening_meter !== "number" || !Number.isFinite(input.opening_meter) || input.opening_meter < 0) {
-    return "Opening meter reading must be a number, 0 or more";
-  }
-  return null;
-}
 
 export default async function pumpRoutes(fastify: FastifyInstance) {
   fastify.get("/pumps", { preHandler: fastify.authenticate }, async () => pumpsRepo.list());
@@ -41,6 +31,31 @@ export default async function pumpRoutes(fastify: FastifyInstance) {
   );
 
   fastify.get("/pumps/nozzles", { preHandler: fastify.authenticate }, async () => pumpsRepo.listNozzles());
+
+  // A starter layout from the station's own fuel items, for the owner to edit in Settings.
+  fastify.get("/pumps/template", { preHandler: fastify.requireRole("super_admin", "owner") }, async () => suggestPumpLayout());
+
+  // Creates pumps with their nozzles in one go (the edited starter layout): all of them or none.
+  fastify.post<{ Body: { pumps: unknown } }>(
+    "/pumps/setup",
+    { preHandler: fastify.requireRole("super_admin", "owner") },
+    async (request, reply) => {
+      try {
+        const pumps = createPumpLayout(request.body?.pumps);
+        auditLogsRepo.record({
+          user_id: request.user.sub,
+          action: "create_pump_layout",
+          entity_type: "pump",
+          entity_id: pumps.map((p) => p.code).join(","),
+          details: { pumps: request.body?.pumps },
+        });
+        return reply.code(201).send(pumps);
+      } catch (err) {
+        if (err instanceof SetupError) return reply.code(err.status).send({ error: err.message });
+        throw err;
+      }
+    },
+  );
 
   fastify.post<{ Params: { code: string }; Body: NozzleInput }>(
     "/pumps/:code/nozzles",

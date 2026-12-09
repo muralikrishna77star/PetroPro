@@ -2102,4 +2102,32 @@ Settings first. The Fly volume is 1 GB; automatic backups now keep 1 (BACKUP_RET
 volume or add photo retention. Photos are not in backups. Meter rollover/replacement: add a new nozzle, stop the old one.
 Readings need a connection (no offline queue).
 
+**State:** PR #26 merged as `a193bf0` and deployed on 2026-12-09 from a clean worktree of origin/master.
+- **Fly volume snapshot first:** `vs_wowGGgpejbkwh61ej4aXn` (vol_vlyl6oy62mpwxn84, 5-day retention; holds the 14 old backups).
+- **API:** release `v30`. Roll back to `v29`. On its next daily auto-backup it prunes the backups folder to 1.
+- **Web:** `dpl_64Ph5tnACPAJ6sxXxbqeR2AsiuDs` (deployed twice by mistake, same commit).
+- **Live checks, signed out only:** health 200; /pump-readings, /pump-readings/context, photo and /pumps/nozzles 401;
+  /pump-readings and /pump-readings/new pages 200 on the station domain, bundle has the entry screen.
+
+### 2026-12-09 — Sample pumps: editable starter layout and demo readings
+
+**Asked:** "generate some sample pumps with sample data and let customers edit the initial template."
+
+**Built:**
+- **Starter layout (any station, live included):** Settings → Pumps & nozzles shows, while a station has no pumps, an
+  editable sample layout: P1 petrol, P2 diesel, P3 petrol + diesel. Fuels are the station's own best-selling items whose
+  names look like petrol/diesel (`services/pumpSetup.ts` `suggestPumpLayout`, sales over the 90 days before the latest
+  bill). The owner edits codes, names, fuels, adds/removes pumps and nozzles, and must type each meter figure (left blank
+  on purpose). `GET /pumps/template`, `POST /pumps/setup` (all or nothing). After creation they're ordinary pumps.
+- **Demo station (`npm run seed:demo` only):** Morning/Evening reading shifts; nozzles P1 petrol, P2 diesel, P3 petrol +
+  diesel, P4 premium; readings for all 30 past days (meter = billed + 10–22% unbilled, 5 L pump test on Monday mornings)
+  and this morning bar P4. Photos are generated PNG seven-segment displays of the closing reading (`db/sampleMeterPhoto.ts`).
+- Photo folder per database: `petropro.db` keeps `pump-photos/`, any other DB gets `<name>-pump-photos/` (config.ts), so demo
+  photos can't land among a real station's.
+- No sample readings on live: they would mix with real meter-vs-billed figures.
+
+**Verified:** new `routes/pumpSetup.test.ts` (2); API 335/335; typecheck, lint, `next build` clean. Demo seed run into a
+scratch DB: 304 readings over 31 days, photos render and read correctly, day view checked through the API.
+Not tried in a browser.
+
 **State:** not committed when this entry was written.

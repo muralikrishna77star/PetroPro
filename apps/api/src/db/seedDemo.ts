@@ -7,13 +7,15 @@
  *
  * The last DEMO_DAYS days get bills, purchases, receipts, mileage and closed stock days, through the
  * same services the app uses, so every report reads like a real station's. Today is left open, with
- * an open shift and attendant entries waiting for the cashier.
+ * an open shift and attendant entries waiting for the cashier. Pump meter readings with stand-in meter
+ * photos cover every past day's Morning and Evening shifts, and this morning's except one nozzle.
  */
 import { db } from "./client.js";
 import { usersRepo } from "../repositories/users.js";
 import { groupsRepo } from "../repositories/groups.js";
 import { itemsRepo } from "../repositories/items.js";
 import { pumpsRepo } from "../repositories/pumps.js";
+import { pumpReadingsRepo, readingShiftsRepo } from "../repositories/pumpReadings.js";
 import { tenantsRepo } from "../repositories/tenants.js";
 import { customersRepo } from "../repositories/customers.js";
 import { vehiclesRepo } from "../repositories/vehicles.js";
@@ -25,6 +27,8 @@ import { createWalkInBill } from "../services/billing.js";
 import { recordPurchase } from "../services/purchasing.js";
 import { recordReceipt, setOpeningBalance } from "../services/customerAccounts.js";
 import { openShift, closeShift } from "../services/shifts.js";
+import { savePhoto } from "../services/pumpPhotos.js";
+import { sampleMeterPhoto } from "./sampleMeterPhoto.js";
 import type { Role } from "@petropro/shared-types";
 
 const DEMO_DAYS = 30;
@@ -103,6 +107,21 @@ for (const i of ITEMS) {
 for (const [code, name] of [["P1", "Pump 1 - Petrol"], ["P2", "Pump 2 - Diesel"], ["P3", "Pump 3 - Petrol/Diesel"], ["P4", "Pump 4 - Premium"]]) {
   if (!pumpsRepo.get(code)) pumpsRepo.create({ code, name });
 }
+
+// One meter per fuel on each pump; P3 is a two-nozzle dispenser. Readings run on two station shifts.
+readingShiftsRepo.replace(["Morning", "Evening"]);
+const NOZZLES = (
+  [
+    ["P1", "1", "PET", 284512.4],
+    ["P2", "1", "DSL", 512330.75],
+    ["P3", "1", "PET", 198004.1],
+    ["P3", "2", "DSL", 341870.55],
+    ["P4", "1", "XP95", 45210],
+  ] as const
+).map(([pump, nozzle_no, item_code, opening_meter]) => ({
+  ...pumpsRepo.createNozzle(pump, { nozzle_no, item_code, opening_meter }),
+  meter: opening_meter as number,
+}));
 
 // --- Credit and fleet customers --------------------------------------------------------------
 const CUSTOMERS = [
@@ -200,6 +219,68 @@ for (const [item, qty] of [["PET", 12000], ["DSL", 20000], ["XP95", 3000], ["LEO
 }
 stockRepo.closeDay(dayBefore);
 
+const READING_SHIFTS = [
+  { shift: "Morning", from: "00:00", to: "14:00", readAt: 14 * 60 + 10, attendant: "attendant1" },
+  { shift: "Evening", from: "14:00", to: "24:00", readAt: 22 * 60 + 10, attendant: "attendant2" },
+] as const;
+
+/**
+ * Meter readings for a day's shifts: each fuel's pumps dispense what was billed for it in the shift
+ * plus 10-22% sold at the counter without a bill, split between the fuel's nozzles. A pump test of
+ * 5 litres on Mondays' morning shift. `leaveOut` nozzle indexes stay unread.
+ */
+type ReadingShift = { shift: string; from: string; to: string; readAt: number; attendant: string };
+function takeReadings(date: string, shifts: readonly ReadingShift[], leaveOut: number[] = []) {
+  for (const s of shifts) {
+    const billed = new Map(
+      (
+        db
+          .prepare(
+            `SELECT bl.item_code, SUM(bl.qty) AS qty FROM bill_lines bl JOIN bills b ON b.bill_no = bl.bill_no
+              WHERE b.status != 'cancelled' AND date(b.bill_date) = ? AND b.local_time >= ? AND b.local_time < ?
+              GROUP BY bl.item_code`,
+          )
+          .all(date, s.from, s.to) as { item_code: string; qty: number }[]
+      ).map((r) => [r.item_code, r.qty]),
+    );
+    const testing = s.shift === "Morning" && new Date(`${date}T00:00:00Z`).getUTCDay() === 1 ? 5 : 0;
+    for (const item of new Set(NOZZLES.map((n) => n.item_code))) {
+      const nozzles = NOZZLES.filter((n) => n.item_code === item);
+      const weights = nozzles.map(() => between(0.35, 0.65));
+      const total = weights.reduce((a, b) => a + b, 0);
+      const meterLitres = (billed.get(item) ?? 0) * between(1.1, 1.22);
+      nozzles.forEach((n, i) => {
+        if (leaveOut.includes(NOZZLES.indexOf(n))) return;
+        const litres = round2((meterLitres * weights[i]) / total);
+        const opening = n.meter;
+        const closing = round2(opening + litres + testing);
+        const rate = itemsRepo.get(item)!.price_retail;
+        const photo = savePhoto(sampleMeterPhoto(closing), date);
+        const reading = pumpReadingsRepo.create({
+          nozzle_id: n.id,
+          pump_code: n.pump_code,
+          item_code: item,
+          business_date: date,
+          shift: s.shift,
+          opening_reading: opening,
+          closing_reading: closing,
+          testing_litres: testing,
+          litres,
+          rate,
+          amount: round2(litres * rate),
+          photo_file: photo.file,
+          photo_bytes: photo.bytes,
+          notes: testing ? "5 L pump test returned to tank" : null,
+          cash_shift_id: null,
+          entered_by: s.attendant,
+        });
+        db.prepare("UPDATE pump_readings SET entered_at = ? WHERE id = ?").run(stamp(date, s.readAt + i * 3).utc, reading.id);
+        n.meter = closing;
+      });
+    }
+  }
+}
+
 let invoiceNo = 4100;
 for (let d = 0; d < DEMO_DAYS; d++) {
   const date = addDays(start, d);
@@ -251,6 +332,7 @@ for (let d = 0; d < DEMO_DAYS; d++) {
     }
   }
 
+  takeReadings(date, READING_SHIFTS);
   stockRepo.closeDay(date);
 }
 
@@ -266,6 +348,8 @@ for (const [i, minute] of todayMinutes.entries()) {
   todays.push(i % 5 === 4 ? fleetSale(today, "cashier1", minute) : retailSale(today, "cashier1", minute));
 }
 for (const s of todays) db.prepare("UPDATE bills SET bill_date = ?, local_time = ? WHERE bill_no = ?").run(s.utc, s.local, s.billNo);
+// This morning's readings are in, bar Pump 4, so the Pump Readings screen shows one still to read.
+takeReadings(today, [{ ...READING_SHIFTS[0], readAt: minuteNow }], [4]);
 
 // Attendant entries waiting at the cashier's queue.
 for (const [i, v] of fleet.slice(0, 4).entries()) {
@@ -290,5 +374,6 @@ const count = (sql: string) => (db.prepare(sql).get() as { n: number }).n;
 console.log(
   `Demo station ready in ${db.location() ?? "memory"}: ${count("SELECT count(*) AS n FROM bills")} bills, ` +
     `${count("SELECT count(*) AS n FROM purchases")} purchases, ${count("SELECT count(*) AS n FROM receipts")} receipts, ` +
-    `${count("SELECT count(*) AS n FROM pending_transactions WHERE status = 'pending'")} entries waiting. Sign in as admin / admin123.`,
+    `${count("SELECT count(*) AS n FROM pending_transactions WHERE status = 'pending'")} entries waiting, ` +
+    `${count("SELECT count(*) AS n FROM pump_readings")} pump readings. Sign in as admin / admin123.`,
 );

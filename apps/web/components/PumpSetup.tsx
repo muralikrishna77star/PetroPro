@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, type Item, type Pump, type PumpNozzle } from "@/lib/api";
+import { api, ApiError, type Item, type Pump, type PumpLayoutPump, type PumpNozzle } from "@/lib/api";
 import { Card } from "@/components/Card";
 import { Combobox } from "@/components/ui/Combobox";
 import { cn } from "@/lib/cn";
@@ -19,7 +19,7 @@ const EMPTY_DRAFT: NozzleDraft = { nozzle_no: "", item_code: "", opening_meter: 
 /** Settings: the station's pumps, the nozzles on each (one meter, one fuel), and the shift names
  *  readings are taken in. Feeds the Pump Reading screen and the pump pickers on billing. */
 export function PumpSetup({ token }: { token: string }) {
-  const [pumps, setPumps] = useState<Pump[]>([]);
+  const [pumps, setPumps] = useState<Pump[] | null>(null);
   const [nozzles, setNozzles] = useState<PumpNozzle[]>([]);
   const [items, setItems] = useState<Item[]>([]);
   const [code, setCode] = useState("");
@@ -172,7 +172,7 @@ export function PumpSetup({ token }: { token: string }) {
       {error && <p className="mb-3 text-sm text-error">{error}</p>}
 
       <ul className="flex flex-col gap-3 text-sm">
-        {pumps.map((p) => {
+        {(pumps ?? []).map((p) => {
           const pumpNozzles = nozzles.filter((n) => n.pump_code === p.code);
           const stopped = p.active === 0;
           return (
@@ -263,8 +263,8 @@ export function PumpSetup({ token }: { token: string }) {
             </li>
           );
         })}
-        {pumps.length === 0 && <li className="text-fg-muted">No pumps configured yet.</li>}
       </ul>
+      {pumps?.length === 0 && <StarterLayout token={token} items={items} onCreated={refresh} />}
 
       <ReadingShifts token={token} />
     </Card>
@@ -350,5 +350,198 @@ function ReadingShifts({ token }: { token: string }) {
       </form>
       {message && <p className={cn("mt-2 text-sm", message.kind === "ok" ? "text-success" : "text-error")}>{message.text}</p>}
     </div>
+  );
+}
+
+interface LayoutDraft {
+  code: string;
+  name: string;
+  nozzles: { nozzle_no: string; item_code: string; opening_meter: string }[];
+}
+
+/** The next free "P<n>" pump code, or nozzle number, after those already in the draft. */
+function nextNumber(taken: string[], prefix = ""): string {
+  let n = 1;
+  while (taken.some((t) => t.toLowerCase() === `${prefix}${n}`.toLowerCase())) n++;
+  return `${prefix}${n}`;
+}
+
+/**
+ * For a station with no pumps yet: a sample layout (a petrol pump, a diesel pump and a two-nozzle
+ * pump, with this station's own fuels) to edit before creating it. Meter figures start blank on
+ * purpose: the first reading on each nozzle opens from them, so they must be read off the pumps.
+ */
+function StarterLayout({ token, items, onCreated }: { token: string; items: Item[]; onCreated: () => void }) {
+  const [layout, setLayout] = useState<LayoutDraft[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    api
+      .getPumpTemplate(token)
+      .then((template) =>
+        setLayout(
+          template.map((p) => ({
+            code: p.code,
+            name: p.name,
+            nozzles: p.nozzles.map((n) => ({ nozzle_no: n.nozzle_no, item_code: n.item_code ?? "", opening_meter: "" })),
+          })),
+        ),
+      )
+      .catch(() => setLayout([]));
+  }, [token]);
+
+  if (!layout) return null;
+
+  const edit = (next: LayoutDraft[]) => {
+    setLayout(next);
+    setError(null);
+  };
+  const editPump = (i: number, change: Partial<LayoutDraft>) => edit(layout.map((p, j) => (j === i ? { ...p, ...change } : p)));
+  const editNozzle = (i: number, k: number, change: Partial<LayoutDraft["nozzles"][number]>) =>
+    editPump(i, { nozzles: layout[i].nozzles.map((n, m) => (m === k ? { ...n, ...change } : n)) });
+
+  function addPump() {
+    const code = nextNumber(layout!.map((p) => p.code), "P");
+    edit([...layout!, { code, name: `Pump ${code.slice(1)}`, nozzles: [{ nozzle_no: "1", item_code: "", opening_meter: "" }] }]);
+  }
+
+  async function create(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setError(null);
+    const pumps: PumpLayoutPump[] = layout!.map((p) => ({
+      code: p.code.trim(),
+      name: p.name.trim(),
+      nozzles: p.nozzles.map((n) => ({
+        nozzle_no: n.nozzle_no.trim(),
+        item_code: n.item_code || null,
+        opening_meter: n.opening_meter === "" ? null : Number(n.opening_meter),
+      })),
+    }));
+    try {
+      await api.createPumpLayout(token, pumps);
+      onCreated();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not create the pumps");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const fuelOptions = items.map((i) => ({ value: i.code, label: `${i.name} (${i.code})` }));
+
+  return (
+    <form onSubmit={create} className="mt-2 rounded-xl border border-dashed border-primary/50 p-4">
+      <h3 className="font-semibold">Start from a sample layout</h3>
+      <p className="mb-4 text-sm text-fg-muted">
+        No pumps yet. Here&apos;s a typical layout using this station&apos;s own fuels. Change the names and fuels,
+        add or remove pumps and nozzles to match the forecourt, and enter what each meter shows right now: the
+        first reading on each nozzle starts from that figure.
+      </p>
+
+      <div className="flex flex-col gap-3">
+        {layout.map((p, i) => (
+          <div key={i} className="rounded-lg bg-card-hover p-3">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <input
+                aria-label="Pump code"
+                className={cn(inputClass, "w-20 font-mono")}
+                value={p.code}
+                onChange={(e) => editPump(i, { code: e.target.value })}
+                maxLength={10}
+                required
+              />
+              <input
+                aria-label="Pump name"
+                className={cn(inputClass, "min-w-0 flex-1")}
+                value={p.name}
+                onChange={(e) => editPump(i, { name: e.target.value })}
+                maxLength={40}
+                required
+              />
+              <button
+                type="button"
+                onClick={() => edit(layout.filter((_, j) => j !== i))}
+                className="text-xs text-fg-muted underline"
+              >
+                Remove pump
+              </button>
+            </div>
+            <div className="flex flex-col gap-2 border-l border-border pl-3">
+              {p.nozzles.map((n, k) => (
+                <div key={k} className="flex flex-wrap items-end gap-2">
+                  <label className="flex flex-col text-xs text-fg-muted">
+                    Nozzle
+                    <input
+                      className={cn(inputClass, "w-16")}
+                      value={n.nozzle_no}
+                      onChange={(e) => editNozzle(i, k, { nozzle_no: e.target.value })}
+                      required
+                    />
+                  </label>
+                  <label className="flex min-w-40 flex-1 flex-col text-xs text-fg-muted">
+                    Fuel
+                    <Combobox
+                      options={fuelOptions}
+                      value={n.item_code}
+                      onChange={(v) => editNozzle(i, k, { item_code: v })}
+                      placeholder="Choose fuel..."
+                    />
+                  </label>
+                  <label className="flex flex-col text-xs text-fg-muted">
+                    Meter now
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      inputMode="decimal"
+                      className={cn(inputClass, "w-36")}
+                      value={n.opening_meter}
+                      onChange={(e) => editNozzle(i, k, { opening_meter: e.target.value })}
+                      placeholder="Read the pump"
+                      required
+                    />
+                  </label>
+                  {p.nozzles.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => editPump(i, { nozzles: p.nozzles.filter((_, m) => m !== k) })}
+                      className="pb-2 text-xs text-fg-muted underline"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              ))}
+              <button
+                type="button"
+                onClick={() =>
+                  editPump(i, {
+                    nozzles: [...p.nozzles, { nozzle_no: nextNumber(p.nozzles.map((n) => n.nozzle_no)), item_code: "", opening_meter: "" }],
+                  })
+                }
+                className="self-start text-xs text-primary underline"
+              >
+                + Add nozzle
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <button type="button" onClick={addPump} className="rounded-lg border border-border px-3 py-1.5 text-sm">
+          + Add pump
+        </button>
+        <button
+          disabled={saving || layout.length === 0}
+          className="rounded-lg bg-primary px-3 py-1.5 text-sm text-white disabled:opacity-50"
+        >
+          {saving ? "Creating…" : `Create ${layout.length} pump${layout.length === 1 ? "" : "s"}`}
+        </button>
+      </div>
+      {error && <p className="mt-2 text-sm text-error">{error}</p>}
+    </form>
   );
 }
