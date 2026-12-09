@@ -45,6 +45,7 @@ import type {
   PendingTransaction,
   Pump,
   PumpNozzle,
+  PumpLayoutPump,
   PumpNozzleInput,
   PumpReading,
   PumpReadingContext,
@@ -152,6 +153,7 @@ export type {
   PendingTransaction,
   Pump,
   PumpNozzle,
+  PumpLayoutPump,
   PumpNozzleInput,
   PumpReading,
   PumpReadingContext,
@@ -358,6 +360,13 @@ export const api = {
     request<Pump>(`/pumps/${code}`, { method: "PUT", token, body: changes }),
 
   listNozzles: (token: string) => request<PumpNozzle[]>("/pumps/nozzles", { token }),
+
+  /** A starter layout from the station's own fuel items, for the owner to edit before creating it. */
+  getPumpTemplate: (token: string) => request<PumpLayoutPump[]>("/pumps/template", { token }),
+
+  /** Creates pumps with their nozzles, all or none. */
+  createPumpLayout: (token: string, pumps: PumpLayoutPump[]) =>
+    request<Pump[]>("/pumps/setup", { method: "POST", token, body: { pumps } }),
 
   createNozzle: (token: string, pumpCode: string, body: PumpNozzleInput) =>
     request<PumpNozzle>(`/pumps/${encodeURIComponent(pumpCode)}/nozzles`, { method: "POST", token, body }),
