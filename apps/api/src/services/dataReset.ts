@@ -29,6 +29,9 @@ const TRANSACTIONAL_TABLES = [
   "purchases",
   "receipts",
   "audit_logs",
+  // Before shifts, which a reading points at. Its photo files stay on disk, so restoring the
+  // backup taken first brings the readings back with their photos.
+  "pump_readings",
   "shifts",
   "opening_balances",
 ];
@@ -45,6 +48,7 @@ const AUTOINCREMENT_TABLES = [
   "orders",
   "print_jobs",
   "print_station_tests",
+  "pump_readings",
 ];
 
 /**

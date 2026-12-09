@@ -1,12 +1,18 @@
 import path from "node:path";
 
 const apiPublicUrl = process.env.API_PUBLIC_URL ?? `http://localhost:${process.env.PORT ?? 4000}`;
+const dbPath = process.env.DB_PATH ?? path.resolve(process.cwd(), "data", "petropro.db");
 
 export const config = {
   port: Number(process.env.PORT ?? 4000),
   host: process.env.HOST ?? "0.0.0.0",
   jwtSecret: process.env.JWT_SECRET ?? "petropro-dev-secret-change-me",
-  dbPath: process.env.DB_PATH ?? path.resolve(process.cwd(), "data", "petropro.db"),
+  dbPath,
+  // Pump meter photos (services/pumpPhotos.ts): files beside the database, on the same volume.
+  pumpPhotoDir: process.env.PUMP_PHOTO_DIR ?? path.join(path.dirname(path.resolve(dbPath)), "pump-photos"),
+  // Backups the daily automatic backup keeps (services/backup.ts); older ones are deleted. The
+  // data volume is small, so one by default. Never below 1: the backup just taken always stays.
+  backupRetention: Math.max(1, Math.floor(Number(process.env.BACKUP_RETENTION ?? 1)) || 1),
   // Where the browser lands after Google sign-in (see routes/googleAuth.ts) — the web app's own
   // origin, not the API's.
   webAppUrl: process.env.WEB_APP_URL ?? "http://localhost:3000",

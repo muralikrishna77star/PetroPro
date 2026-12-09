@@ -56,6 +56,8 @@ const NAV_GROUPS: NavGroup[] = [
       { href: "/billing", label: "Billing", roles: ["super_admin", "owner", "operator"] },
       { href: "/cashier", label: "Cashier Queue", roles: ["super_admin", "owner", "operator"] },
       { href: "/attendant", label: "Attendant", roles: ["field_operator"] },
+      { href: "/pump-readings/new", label: "Pump Reading", roles: ["super_admin", "owner", "operator", "field_operator"] },
+      { href: "/pump-readings", label: "Pump Readings", roles: ["super_admin", "owner", "operator"] },
     ],
   },
   {

@@ -172,6 +172,10 @@ Customer ledger: opening, debit (bills), credit (receipts), closing.
 | `shifts`               | attendant/cashier shift open/close, cash reconciliation |
 | `audit_logs`           | user action audit trail |
 | `sync_queue`           | offline mutations pending LAN/server sync |
+| `pumps`                | the station's pumps (code, name, `active`); a stopped pump keeps its history but leaves every picker |
+| `pump_nozzles`         | one meter on a pump: nozzle number, the fuel item it dispenses, `opening_meter` (the meter when it was set up), `active` |
+| `reading_shifts`       | the station's shift names for meter readings, in day order (Settings). Not the per-person cash `shifts` |
+| `pump_readings`        | a closing meter reading with a photo: business date, shift, opening (the nozzle's last live closing, else its `opening_meter`), closing, test litres, litres = closing − opening − test, rate and amount copied at entry, photo file, who/when, `active`/`void`. One live reading per nozzle per shift per day; only the newest live reading on a nozzle can be voided. Photos are files in `pump-photos/` beside the database (`PUMP_PHOTO_DIR`), **not** in backups |
 
 See [ER_DIAGRAM.md](ER_DIAGRAM.md) for relationships and [MIGRATION_NOTES.md](MIGRATION_NOTES.md) for
 DBF import rules.

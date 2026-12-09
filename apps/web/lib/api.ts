@@ -44,6 +44,13 @@ import type {
   OrderLine,
   PendingTransaction,
   Pump,
+  PumpNozzle,
+  PumpNozzleInput,
+  PumpReading,
+  PumpReadingContext,
+  PumpReadingDay,
+  PumpReadingInput,
+  PumpReconciliationRow,
   PublicInvoice,
   Purchase,
   PurchaseGroupItemRow,
@@ -144,6 +151,13 @@ export type {
   OrderLine,
   PendingTransaction,
   Pump,
+  PumpNozzle,
+  PumpNozzleInput,
+  PumpReading,
+  PumpReadingContext,
+  PumpReadingDay,
+  PumpReadingInput,
+  PumpReconciliationRow,
   PublicInvoice,
   Purchase,
   PurchaseGroupItemRow,
@@ -340,8 +354,39 @@ export const api = {
 
   createPump: (token: string, body: Pump) => request<Pump>("/pumps", { method: "POST", token, body }),
 
-  updatePump: (token: string, code: string, name: string) =>
-    request<Pump>(`/pumps/${code}`, { method: "PUT", token, body: { name } }),
+  updatePump: (token: string, code: string, changes: { name?: string; active?: boolean }) =>
+    request<Pump>(`/pumps/${code}`, { method: "PUT", token, body: changes }),
+
+  listNozzles: (token: string) => request<PumpNozzle[]>("/pumps/nozzles", { token }),
+
+  createNozzle: (token: string, pumpCode: string, body: PumpNozzleInput) =>
+    request<PumpNozzle>(`/pumps/${encodeURIComponent(pumpCode)}/nozzles`, { method: "POST", token, body }),
+
+  updateNozzle: (token: string, id: number, body: PumpNozzleInput) =>
+    request<PumpNozzle>(`/pumps/nozzles/${id}`, { method: "PUT", token, body }),
+
+  getPumpReadingContext: (token: string) => request<PumpReadingContext>("/pump-readings/context", { token }),
+
+  recordPumpReading: (token: string, body: PumpReadingInput) =>
+    request<PumpReading>("/pump-readings", { method: "POST", token, body }),
+
+  /** One business date's readings, meter-vs-billed check and unread nozzles; today's by default. */
+  getPumpReadingDay: (token: string, date?: string) =>
+    request<PumpReadingDay>(`/pump-readings${date ? `?date=${date}` : ""}`, { token }),
+
+  voidPumpReading: (token: string, id: number, reason: string) =>
+    request<PumpReading>(`/pump-readings/${id}/void`, { method: "POST", token, body: { reason } }),
+
+  updateReadingShifts: (token: string, shifts: string[]) =>
+    request<{ shifts: string[] }>("/pump-readings/shifts", { method: "PUT", token, body: { shifts } }),
+
+  /** The meter photo, as an object URL the caller revokes. It needs the staff token, so an <img src>
+   *  straight at the API wouldn't load. */
+  pumpReadingPhoto: async (token: string, id: number): Promise<string> => {
+    const res = await authedFetch(`${API_URL}/pump-readings/${id}/photo`, token);
+    if (!res.ok) throw new ApiError("Could not load the photo", res.status);
+    return URL.createObjectURL(await res.blob());
+  },
 
   listUsers: (token: string) => request<AppUser[]>("/users", { token }),
 
