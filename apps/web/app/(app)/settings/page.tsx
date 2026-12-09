@@ -7,7 +7,6 @@ import {
   downloadAuthed,
   type Tenant,
   type Group,
-  type Pump,
   type BackupFile,
   type Settings,
   type SettingKey,
@@ -16,6 +15,7 @@ import {
 import { useRequireSession } from "@/lib/useSession";
 import { Card } from "@/components/Card";
 import { Combobox } from "@/components/ui/Combobox";
+import { PumpSetup } from "@/components/PumpSetup";
 import type { BillNumbering } from "@petropro/shared-types";
 
 export default function SettingsPage() {
@@ -27,7 +27,7 @@ export default function SettingsPage() {
         {session && (
           <>
             <TenantSection token={session.token} />
-            <PumpsSection token={session.token} />
+            <PumpSetup token={session.token} />
             <OperationalFlagsSection
               token={session.token}
               editable={session.role === "super_admin" || session.role === "owner"}
@@ -46,111 +46,6 @@ export default function SettingsPage() {
         )}
       </div>
     </div>
-  );
-}
-
-function PumpsSection({ token }: { token: string }) {
-  const [pumps, setPumps] = useState<Pump[]>([]);
-  const [code, setCode] = useState("");
-  const [name, setName] = useState("");
-  const [editingCode, setEditingCode] = useState<string | null>(null);
-  const [editingName, setEditingName] = useState("");
-  const [error, setError] = useState<string | null>(null);
-
-  function refresh() {
-    api.listPumps(token).then(setPumps).catch(() => undefined);
-  }
-
-  useEffect(refresh, [token]);
-
-  async function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    try {
-      await api.createPump(token, { code, name });
-      setCode("");
-      setName("");
-      refresh();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not create pump");
-    }
-  }
-
-  async function handleSaveEdit(pumpCode: string) {
-    setError(null);
-    try {
-      await api.updatePump(token, pumpCode, editingName);
-      setEditingCode(null);
-      refresh();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not update pump");
-    }
-  }
-
-  return (
-    <Card color="teal">
-      <h2 className="mb-1 text-lg font-semibold">Pumps</h2>
-      <p className="mb-4 text-sm text-fg-muted">
-        How many pumps this station has and what they&apos;re called — shown as a picker on the
-        attendant and billing screens.
-      </p>
-
-      <form onSubmit={handleCreate} className="mb-4 flex gap-2">
-        <input
-          placeholder="Code"
-          className="w-24 rounded-lg border border-border px-3 py-1.5 text-sm bg-bg-elevated"
-          value={code}
-          onChange={(e) => setCode(e.target.value)}
-          required
-        />
-        <input
-          placeholder="Name (e.g. Pump 1)"
-          className="min-w-0 flex-1 rounded-lg border border-border px-3 py-1.5 text-sm bg-bg-elevated"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          required
-        />
-        <button className="rounded-lg bg-primary px-3 py-1.5 text-sm text-white">Add</button>
-      </form>
-      {error && <p className="mb-3 text-sm text-error">{error}</p>}
-
-      <ul className="flex flex-col gap-1 text-sm">
-        {pumps.map((p) => (
-          <li key={p.code} className="flex items-center gap-2 rounded-lg bg-card-hover px-3 py-1.5">
-            <span className="w-16 font-mono">{p.code}</span>
-            {editingCode === p.code ? (
-              <>
-                <input
-                  className="flex-1 rounded border border-border px-2 py-1 text-sm bg-bg-elevated"
-                  value={editingName}
-                  onChange={(e) => setEditingName(e.target.value)}
-                />
-                <button onClick={() => handleSaveEdit(p.code)} className="text-success">
-                  Save
-                </button>
-                <button onClick={() => setEditingCode(null)} className="text-fg-muted">
-                  Cancel
-                </button>
-              </>
-            ) : (
-              <>
-                <span className="flex-1">{p.name}</span>
-                <button
-                  onClick={() => {
-                    setEditingCode(p.code);
-                    setEditingName(p.name);
-                  }}
-                  className="text-fg-muted underline"
-                >
-                  Edit
-                </button>
-              </>
-            )}
-          </li>
-        ))}
-        {pumps.length === 0 && <li className="text-fg-muted">No pumps configured yet.</li>}
-      </ul>
-    </Card>
   );
 }
 

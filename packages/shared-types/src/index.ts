@@ -47,6 +47,99 @@ export interface Group {
 export interface Pump {
   code: string;
   name: string;
+  /** 0 hides the pump from pickers; it's kept for its history. Optional when creating. */
+  active?: number;
+}
+
+/** One meter on a pump, dispensing one fuel item. */
+export interface PumpNozzle {
+  id: number;
+  pump_code: string;
+  nozzle_no: string;
+  item_code: string;
+  item_name: string;
+  opening_meter: number;
+  active: number;
+  /** Where this nozzle's next reading opens: the last live reading's closing, else opening_meter. */
+  next_opening: number;
+  /** The fuel's current tax-inclusive retail rate, which a new reading is priced at. */
+  rate: number;
+}
+
+export interface PumpNozzleInput {
+  nozzle_no: string;
+  item_code: string;
+  opening_meter: number;
+  active?: boolean;
+}
+
+export interface PumpReading {
+  id: number;
+  nozzle_id: number;
+  nozzle_no: string;
+  pump_code: string;
+  pump_name: string;
+  item_code: string;
+  item_name: string;
+  business_date: string;
+  shift: string;
+  opening_reading: number;
+  closing_reading: number;
+  testing_litres: number;
+  litres: number;
+  rate: number;
+  amount: number;
+  photo_bytes: number;
+  notes: string | null;
+  entered_by: string;
+  entered_by_name: string | null;
+  /** UTC, "YYYY-MM-DD HH:MM:SS". */
+  entered_at: string;
+  status: "active" | "void";
+  voided_by: string | null;
+  voided_at: string | null;
+  void_reason: string | null;
+  /** Whether this is the newest live reading on its nozzle, the only kind that can be voided. */
+  is_latest: boolean;
+}
+
+export interface PumpReadingInput {
+  nozzle_id: number;
+  shift: string;
+  closing_reading: number;
+  testing_litres?: number;
+  notes?: string;
+  /** A data: URL of the meter photo (JPEG, PNG or WebP). */
+  photo: string;
+}
+
+/** What the entry screen needs to open: the station, the day, its shifts and active pumps. */
+export interface PumpReadingContext {
+  station_name: string;
+  business_date: string;
+  shifts: string[];
+  pumps: (Pump & { nozzles: PumpNozzle[] })[];
+}
+
+/** Meter sales against billed sales for one fuel on one business date. */
+export interface PumpReconciliationRow {
+  item_code: string;
+  item_name: string;
+  meter_litres: number;
+  meter_amount: number;
+  billed_litres: number;
+  billed_amount: number;
+  /** Meter minus billed: fuel that left the pumps without a bill (usually counter cash sales). */
+  unbilled_litres: number;
+  unbilled_amount: number;
+}
+
+export interface PumpReadingDay {
+  business_date: string;
+  readings: PumpReading[];
+  reconciliation: PumpReconciliationRow[];
+  /** Active nozzles with no live reading yet, per shift, so a missing one stands out. */
+  missing: { shift: string; nozzles: { nozzle_id: number; pump_name: string; nozzle_no: string }[] }[];
 }
 
 export interface AppUser {

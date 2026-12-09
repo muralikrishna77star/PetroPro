@@ -2071,3 +2071,35 @@ Also written this session: an architecture review for sales, stock, ledgers and 
 - **API:** release `v17`. Roll back to `v16`.
 - **Web:** not deployed; unchanged.
 - **Live checks, signed out only:** health 200; receipt, receipt PDF and invoice PDF routes answer 401.
+
+### 2026-12-09 — Pump Reading Entry with Photo
+
+**Asked:** "Remote Pump Reading Integration.pdf": an attendant picks a pump (and nozzle), enters the closing meter reading
+and photographs the meter on a phone; PetroPro works out litres and amount; owner/cashier view readings and photos remotely.
+The PDF is one page and stops after section 1 (entry screen), so later sections of the brief were never seen. Built from
+the business goal plus section 1.
+
+**Built** (branch `claude/pump-readings`; no legacy analog, Petbill never read pump meters):
+- Schema: `pumps.active`; new `pump_nozzles`, `reading_shifts` (seeded Shift 1/2/3), `pump_readings` (see DATA_DICTIONARY).
+- API: `GET /pump-readings/context`, `POST /pump-readings` (photo as a data URL, 5 MB body limit), `GET /pump-readings?date=`
+  (readings, meter-vs-billed per fuel, unread nozzles), `GET /pump-readings/:id/photo`, `POST /pump-readings/:id/void`,
+  `PUT /pump-readings/shifts`; `GET /pumps/nozzles`, `POST /pumps/:code/nozzles`, `PUT /pumps/nozzles/:id`; `PUT /pumps/:code`
+  now takes `active`. Rules in `services/pumpReadings.ts`; photo checks/storage in `services/pumpPhotos.ts`.
+- "Integration with sales" = reconciliation only: meter litres/amount per fuel against non-cancelled billed litres/amount
+  for the same business date. Readings do **not** create bills or post stock/tax (that would double-count the bills).
+- Web: `/pump-readings/new` (mobile entry: shift, pump buttons, nozzle auto-picked when only one, live litres/amount,
+  camera capture shrunk to 1280px JPEG), `/pump-readings` (owner/cashier: date picker, meter vs bills, unread nozzles,
+  photo cards, void, 60 s auto-refresh), Settings → Pumps & nozzles + Reading shifts (`components/PumpSetup.tsx`).
+  Stopped pumps are filtered out of the Billing/Attendant pickers.
+- `pump_readings` added to the go-live reset (before `shifts`).
+
+**Verified:** new `routes/pumpReadings.test.ts` (8 tests); API 333/333 before the final photo-size tweak; typecheck, lint
+and `next build` clean. **Not verified:** any real browser or phone; camera capture, EXIF rotation and photo upload have
+never been exercised on a device.
+
+**Open:** the live station DB has **no pumps configured**, so the owner must add pumps, nozzles and today's meter figures in
+Settings first. The Fly volume is 1 GB; automatic backups now keep 1 (BACKUP_RETENTION in fly.toml, was 14). Photos (~18/day) still fill it in time — extend the
+volume or add photo retention. Photos are not in backups. Meter rollover/replacement: add a new nozzle, stop the old one.
+Readings need a connection (no offline queue).
+
+**State:** not committed when this entry was written.

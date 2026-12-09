@@ -5,6 +5,7 @@ import authRoutes from "./routes/auth.js";
 import googleAuthRoutes from "./routes/googleAuth.js";
 import groupRoutes from "./routes/groups.js";
 import pumpRoutes from "./routes/pumps.js";
+import pumpReadingRoutes from "./routes/pumpReadings.js";
 import itemRoutes from "./routes/items.js";
 import customerRoutes from "./routes/customers.js";
 import vehicleRoutes from "./routes/vehicles.js";
@@ -48,6 +49,7 @@ export async function buildApp() {
   await app.register(googleAuthRoutes);
   await app.register(groupRoutes);
   await app.register(pumpRoutes);
+  await app.register(pumpReadingRoutes);
   await app.register(itemRoutes);
   await app.register(customerRoutes);
   await app.register(vehicleRoutes);

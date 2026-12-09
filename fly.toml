@@ -8,6 +8,8 @@ primary_region = "sin"
   PORT = "4000"
   HOST = "0.0.0.0"
   DB_PATH = "/repo/data/petropro.db"
+  # How many daily backups to keep on the data volume.
+  BACKUP_RETENTION = "1"
 
 [[mounts]]
   source = "petropro_data"

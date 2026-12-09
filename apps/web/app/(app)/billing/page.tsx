@@ -766,7 +766,7 @@ export default function BillingPage() {
           <div>
             <SectionLabel>Pump Details</SectionLabel>
             <Combobox
-              options={pumps.map((p) => ({ value: p.code, label: p.name }))}
+              options={pumps.filter((p) => p.active !== 0).map((p) => ({ value: p.code, label: p.name }))}
               value={pumpCode}
               onChange={setPumpCode}
               placeholder="Pump (optional)"

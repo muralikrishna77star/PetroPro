@@ -539,6 +539,68 @@ export function applySchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_print_jobs_station_queue ON print_jobs(station_id, status);
   `);
 
+  // Pump meter readings with a photo (repositories/pumpReadings.ts). No legacy analog: Petbill
+  // never read the pump totalisers. A nozzle is one meter on a pump and dispenses one fuel item;
+  // opening_meter is what its meter showed when it was set up, the opening of its first reading.
+  // After that, each reading opens at the previous live reading's closing (a chain per nozzle).
+  ensureColumn(db, "pumps", "active", "INTEGER NOT NULL DEFAULT 1");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS pump_nozzles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      pump_code TEXT NOT NULL REFERENCES pumps(code),
+      nozzle_no TEXT NOT NULL,
+      item_code TEXT NOT NULL REFERENCES items(code),
+      opening_meter REAL NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE (pump_code, nozzle_no)
+    );
+
+    -- The station's shift names for readings (Settings), in the order they run in a day.
+    -- A station shift, not the per-person cash shift in the shifts table.
+    CREATE TABLE IF NOT EXISTS reading_shifts (
+      name TEXT PRIMARY KEY,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
+    -- item_code, rate and amount are copied at entry, so a later price change or nozzle
+    -- re-assignment never rewrites a reading already taken. Litres = closing - opening - testing
+    -- (fuel drawn for a pump test goes back to the tank, so it isn't a sale). The photo is a file
+    -- beside the database (services/pumpPhotos.ts), not a blob in it, so backups stay small.
+    -- A wrong reading is voided, never edited, and only the latest on its nozzle can be.
+    CREATE TABLE IF NOT EXISTS pump_readings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      nozzle_id INTEGER NOT NULL REFERENCES pump_nozzles(id),
+      pump_code TEXT NOT NULL REFERENCES pumps(code),
+      item_code TEXT NOT NULL REFERENCES items(code),
+      business_date TEXT NOT NULL,
+      shift TEXT NOT NULL,
+      opening_reading REAL NOT NULL,
+      closing_reading REAL NOT NULL,
+      testing_litres REAL NOT NULL DEFAULT 0,
+      litres REAL NOT NULL,
+      rate REAL NOT NULL,
+      amount REAL NOT NULL,
+      photo_file TEXT NOT NULL,
+      photo_bytes INTEGER NOT NULL,
+      notes TEXT,
+      cash_shift_id INTEGER REFERENCES shifts(id),
+      entered_by TEXT NOT NULL REFERENCES users(user_id),
+      entered_at TEXT NOT NULL DEFAULT (datetime('now')),
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'void')),
+      voided_by TEXT REFERENCES users(user_id),
+      voided_at TEXT,
+      void_reason TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_pump_readings_date ON pump_readings(business_date);
+    CREATE INDEX IF NOT EXISTS idx_pump_readings_nozzle ON pump_readings(nozzle_id, id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_pump_readings_one_per_shift
+      ON pump_readings(nozzle_id, business_date, shift) WHERE status = 'active';
+  `);
+  if ((db.prepare("SELECT COUNT(*) AS n FROM reading_shifts").get() as { n: number }).n === 0) {
+    db.exec("INSERT INTO reading_shifts (name, sort_order) VALUES ('Shift 1', 1), ('Shift 2', 2), ('Shift 3', 3)");
+  }
+
   db.exec(
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_pending_transactions_client_ref ON pending_transactions(client_ref) WHERE client_ref IS NOT NULL",
   );

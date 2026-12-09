@@ -64,7 +64,8 @@ export function pruneOldBackups(keep: number): void {
 }
 
 const AUTO_BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
-const AUTO_BACKUP_RETENTION = 14;
+/** How many backups the daily automatic backup leaves on disk, newest first (BACKUP_RETENTION). */
+const AUTO_BACKUP_RETENTION = config.backupRetention;
 
 /** Runs a backup now if the newest one on disk is more than a day old (or none exists) and the
  *  AUTOBACKUP setting allows it — covers both "it's been a day" and "the server was just
