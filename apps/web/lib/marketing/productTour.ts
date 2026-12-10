@@ -185,6 +185,32 @@ export const TOUR_SLIDES: TourSlide[] = [
   },
   {
     kind: "feature",
+    eyebrow: "Pump meter readings",
+    title: "Meter readings taken at the pump, with a photo as proof",
+    intro: "At the end of each shift the attendant reads every nozzle on a phone. PetroPro opens from where the last reading closed and works out the litres and the amount.",
+    bullets: [
+      "Pick the shift and the pump: a one-nozzle pump picks its own nozzle",
+      "Litres sold and sales amount appear as the closing figure is typed",
+      "A photo of the meter, from the phone's camera, is needed to save",
+      "Pump-test litres put back in the tank are left out of sales",
+    ],
+    image: phone("pump-reading", "Pump Reading screen on a phone: Pump 4 chosen, closing meter reading typed, litres sold and sales amount worked out, and the meter photo"),
+  },
+  {
+    kind: "feature",
+    eyebrow: "Meter against bills",
+    title: "See how much fuel left the pumps without a bill",
+    intro: "From a laptop or a phone, wherever you are, see each day's readings and meter photos, with the meters set against the bills.",
+    bullets: [
+      "Meter litres and amount for each fuel, against what was billed",
+      "Nozzles still waiting for a shift's reading, listed by name",
+      "Every reading's opening, closing, litres and meter photo",
+      "Void a wrong reading, and the attendant takes it again",
+    ],
+    image: shot("pump-readings", "Pump Readings for a day: meter sales and amount, meter against bills by fuel, and meter photo cards for each nozzle"),
+  },
+  {
+    kind: "feature",
     eyebrow: "Customer portal",
     title: "Your fleet customers check their own accounts",
     intro: "Each credit customer can sign in to see their purchases, payments and vehicles, with no phone calls to your office.",

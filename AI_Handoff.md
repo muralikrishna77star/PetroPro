@@ -2136,3 +2136,22 @@ Not tried in a browser.
 - **Web:** `dpl_DVxS7mNz6T5EQGZJtEnLk2GLK3ZW`.
 - **Live checks, signed out only:** health 200; /pumps/template and POST /pumps/setup 401; station domain's Settings bundle
   has the starter layout.
+
+### 2026-12-10 — Pump readings in the Product Tour and guide
+
+**Asked:** "Add these details in Product Tour" (the pump reading feature from PRs #26 and #27).
+
+**Built:**
+- `/tour` (`lib/marketing/productTour.ts`): two slides after Stock. "Pump meter readings" (phone entry screen) and
+  "Meter against bills" (owner's day view). The tour is now 17 slides; counts are computed.
+- `/guide` (`lib/marketing/productGuide.ts`): chapter 4 "Read the pump meters" (entry steps, the day view, void rules,
+  no offline queue, Settings starter layout); "Read the meters" step in A day at the station (grid now 3/6 columns);
+  roles and the Users & settings step mention Pump Reading(s).
+- Screenshots `public/assets/tour/pump-reading.jpg` (390×844) and `pump-readings.jpg` (1440×900), from the demo
+  station in a scratch DB_PATH. The day view is the previous, complete day: today's shows negative "not billed"
+  until the evening readings are in.
+- Reading entry: "Nozzle 1" no longer runs into a long fuel name on a narrow phone.
+
+**Verified:** both slides and the guide chapter viewed in headless Edge; web typecheck and lint clean.
+Not changed: the home page's 9 feature cards; Settings still says automatic backups keep "the last 14"
+(the default and live are now 1).
