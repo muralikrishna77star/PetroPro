@@ -6,6 +6,7 @@ import { Fuel } from "lucide-react";
 import { publicApi, ApiError, type PublicInvoice } from "@/lib/api";
 import { Card } from "@/components/Card";
 import { Button } from "@/components/ui/Button";
+import { paymentTypeLabel } from "@/lib/paymentTypes";
 
 /** The QR-code invoice flow's landing page (Community edition — see
  *  PetroPro_WhatsApp_Invoice_Module_Claude_Prompt.pdf). No login of any kind — a customer's own
@@ -144,7 +145,7 @@ export default function PublicInvoicePage() {
             <div className="text-sm text-fg-muted">
               {invoice.bill.vehicle_no && <p>Vehicle: {invoice.bill.vehicle_no}</p>}
               {invoice.bill.customer_code && <p>Customer: {invoice.bill.customer_code}</p>}
-              <p className="capitalize">Payment: {invoice.bill.payment_type}</p>
+              <p>Payment: {paymentTypeLabel(invoice.bill.payment_type)}</p>
             </div>
 
             <table className="w-full text-left text-sm">

@@ -434,6 +434,10 @@ export function applySchema(db: DatabaseSync): void {
   // The station-set portal password, encrypted, so the owner can look it up (services/customerPasswords.ts).
   ensureColumn(db, "customers", "password_enc", "TEXT");
   ensureColumn(db, "customers", "google_sub", "TEXT");
+  // Fleet Card customers (services/fleetCards.ts) are kept apart from credit customers: short-term
+  // credit billed as Fleet Card, with credit_limit as their limit and repay_days to pay each bill.
+  ensureColumn(db, "customers", "customer_type", "TEXT NOT NULL DEFAULT 'credit' CHECK (customer_type IN ('credit', 'fleet'))");
+  ensureColumn(db, "customers", "repay_days", "INTEGER");
   // Existing imported accounts keep legacy statements; new accounts opt into modern by default.
   ensureColumn(db, "customers", "report_style", "TEXT NOT NULL DEFAULT 'legacy' CHECK (report_style IN ('legacy', 'modern'))");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_google_sub ON customers(google_sub) WHERE google_sub IS NOT NULL");

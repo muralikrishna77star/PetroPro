@@ -385,6 +385,23 @@ export interface Customer {
   gst_no: string | null;
   email: string | null;
   report_style: "legacy" | "modern";
+  /** 'fleet': a Fleet Card customer (short-term credit billed as Fleet Card), never billed on Credit. */
+  customer_type: "credit" | "fleet";
+  /** Fleet customers: days a Fleet Card bill may stay unpaid before new Fleet Card sales stop. */
+  repay_days: number | null;
+}
+
+/** A fleet customer's position for Billing: what they owe, their limit, the oldest unpaid
+ *  Fleet Card bill, and why a new Fleet Card sale would be refused (null when allowed). */
+export interface FleetStatus {
+  code: string;
+  name: string;
+  due_amount: number;
+  limit: number;
+  repay_days: number | null;
+  oldest_unpaid: { bill_no: number; bill_number: number; date: string; unpaid: number } | null;
+  oldest_unpaid_days: number | null;
+  blocked: string | null;
 }
 
 /** A customer's own order-placement login (apps/api's routes/customerAuth.ts) — a separate

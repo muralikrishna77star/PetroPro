@@ -10,6 +10,7 @@ import { mileageRepo } from "../repositories/mileage.js";
 import { ordersRepo } from "../repositories/orders.js";
 import { lineTotal } from "./tax.js";
 import { amountInWords } from "./money.js";
+import { checkAccountSale, postsToLedger } from "./fleetCards.js";
 
 export interface ExtraLineInput {
   item_code: string;
@@ -127,6 +128,7 @@ export function settlePendingTransaction(input: SettleInput): SettleResult {
   const vehicle = vehiclesRepo.findOrCreate(pending.vehicle_no);
 
   const businessDate = businessDateRepo.get();
+  checkAccountSale(input.paymentType, vehicle.customer_code, lines.reduce((sum, l) => sum + l.amount, 0), businessDate);
   applyStockForSale(lines, businessDate);
 
   const bill = billsRepo.create({
@@ -152,7 +154,7 @@ export function settlePendingTransaction(input: SettleInput): SettleResult {
     });
   }
 
-  if (vehicle.customer_code && input.paymentType === "credit") {
+  if (vehicle.customer_code && postsToLedger(input.paymentType)) {
     customersRepo.adjustDueAmount(vehicle.customer_code, bill.grand_total);
   }
 
@@ -275,6 +277,7 @@ export function createWalkInBill(input: WalkInBillInput): BillResult {
   }
 
   const businessDate = businessDateRepo.get();
+  checkAccountSale(input.paymentType, customerCode, grandTotal, businessDate);
   applyStockForSale(lines, businessDate);
 
   const bill = billsRepo.create({
@@ -305,7 +308,7 @@ export function createWalkInBill(input: WalkInBillInput): BillResult {
     }
   }
 
-  if (customerCode && input.paymentType === "credit") {
+  if (customerCode && postsToLedger(input.paymentType)) {
     customersRepo.adjustDueAmount(customerCode, bill.grand_total);
   }
 
@@ -334,7 +337,7 @@ export function cancelBill(billNo: number, cancelledBy: string): Bill {
     stockRepo.reverseSale(line.item_code, line.qty, saleDate);
   }
 
-  if (bill.customer_code && bill.payment_type === "credit") {
+  if (bill.customer_code && postsToLedger(bill.payment_type)) {
     customersRepo.adjustDueAmount(bill.customer_code, -bill.grand_total);
   }
 
