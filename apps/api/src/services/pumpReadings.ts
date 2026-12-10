@@ -1,9 +1,11 @@
 import { pumpsRepo } from "../repositories/pumps.js";
-import { pumpReadingsRepo, readingShiftsRepo, type PumpReading } from "../repositories/pumpReadings.js";
+import { pumpReadingsRepo, readingShiftsRepo, type PumpReading, type ReadingShift } from "../repositories/pumpReadings.js";
 import { businessDateRepo } from "../repositories/businessDate.js";
 import { shiftsRepo } from "../repositories/shifts.js";
 import { tenantsRepo } from "../repositories/tenants.js";
 import { discardPhoto, savePhoto } from "./pumpPhotos.js";
+import { tanksForEntry } from "./dipReadings.js";
+import { dipReadingsRepo } from "../repositories/tanks.js";
 
 /** A rule the reading broke: the route answers 400 with its message. */
 export class ReadingError extends Error {
@@ -27,14 +29,16 @@ function isNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-/** What the entry screen opens with: the station, the running business date, its shifts, and the
- *  active pumps with their active nozzles. */
+/** What the entry screen opens with: the station, the running business date, its shifts, the
+ *  active pumps with their active nozzles, and the active tanks. */
 export function readingContext() {
   const nozzles = pumpsRepo.listNozzles().filter((n) => n.active === 1);
   return {
     station_name: tenantsRepo.get().name,
     business_date: businessDateRepo.get(),
     shifts: readingShiftsRepo.list(),
+    shift_times: readingShiftsRepo.listWithTimes(),
+    tanks: tanksForEntry(),
     pumps: pumpsRepo
       .list()
       .filter((p) => p.active === 1)
@@ -139,16 +143,35 @@ export function readingDay(date: string) {
   return {
     business_date: date,
     readings: pumpReadingsRepo.listForDate(date),
+    dips: dipReadingsRepo.listForDate(date),
     reconciliation: pumpReadingsRepo.reconciliation(date),
     missing: pumpReadingsRepo.missing(date, readingShiftsRepo.list()),
   };
 }
 
-export function replaceReadingShifts(names: unknown): string[] {
-  if (!Array.isArray(names)) throw new ReadingError("shifts must be a list of names");
-  const cleaned = names.map((n) => (typeof n === "string" ? n.trim() : "")).filter(Boolean);
+/** The shifts as Settings sends them: names in order, each with an optional start time. Plain
+ *  names (older screens) keep the times already set for those names. */
+export function replaceReadingShifts(input: unknown): ReadingShift[] {
+  if (!Array.isArray(input)) throw new ReadingError("shifts must be a list");
+  const existing = new Map(readingShiftsRepo.listWithTimes().map((s) => [s.name, s.start_time]));
+  const cleaned = input
+    .map((s) => {
+      if (typeof s === "string") return { name: s.trim(), start_time: existing.get(s.trim()) ?? null, given: false };
+      const entry = (s ?? {}) as { name?: unknown; start_time?: unknown };
+      const name = typeof entry.name === "string" ? entry.name.trim() : "";
+      const time = typeof entry.start_time === "string" ? entry.start_time.trim() : "";
+      return { name, start_time: time || null, given: true };
+    })
+    .filter((s) => s.name);
   if (cleaned.length === 0) throw new ReadingError("Keep at least one shift");
-  if (cleaned.some((n) => n.length > 30)) throw new ReadingError("Shift names are 30 characters at most");
-  if (new Set(cleaned.map((n) => n.toLowerCase())).size !== cleaned.length) throw new ReadingError("Shift names must differ");
-  return readingShiftsRepo.replace(cleaned);
+  if (cleaned.some((s) => s.name.length > 30)) throw new ReadingError("Shift names are 30 characters at most");
+  if (new Set(cleaned.map((s) => s.name.toLowerCase())).size !== cleaned.length) throw new ReadingError("Shift names must differ");
+  for (const s of cleaned) {
+    if (s.start_time !== null && !/^([01]\d|2[0-3]):[0-5]\d$/.test(s.start_time)) {
+      throw new ReadingError(`${s.name}: start time must be HH:MM, for example 06:00`);
+    }
+  }
+  const times = cleaned.map((s) => s.start_time).filter((t): t is string => t !== null);
+  if (new Set(times).size !== times.length) throw new ReadingError("Two shifts can't start at the same time");
+  return readingShiftsRepo.replace(cleaned.map(({ name, start_time }) => ({ name, start_time })));
 }

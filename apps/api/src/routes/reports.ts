@@ -1,6 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { reportsRepo, type Granularity } from "../repositories/reports.js";
 import { stockRepo } from "../repositories/stock.js";
+import { dipReadingsRepo } from "../repositories/tanks.js";
+import { readingShiftsRepo } from "../repositories/pumpReadings.js";
 import { purchasesRepo } from "../repositories/purchases.js";
 import { getCustomerLedger } from "../services/ledger.js";
 import { getMileageReport } from "../services/mileageReport.js";
@@ -169,7 +171,12 @@ export default async function reportRoutes(fastify: FastifyInstance) {
     { preHandler: reportViewers },
     async (request) => {
       const { from, to } = resolveRange(request.query);
-      return stockRepo.listRange(from, to, request.query.item_code);
+      // Each day's dip stock beside the book figure, where every tank of the fuel was dipped.
+      const dips = dipReadingsRepo.stockByItemDate(from, to, readingShiftsRepo.list());
+      return stockRepo.listRange(from, to, request.query.item_code).map((r) => {
+        const dip = dips.get(`${r.item_code}|${r.sdate}`) ?? null;
+        return { ...r, dip_stock: dip, dip_variance: dip === null ? null : Math.round((dip - r.closing) * 100) / 100 };
+      });
     },
   );
 

@@ -17,6 +17,8 @@ export interface ResetSummary {
  *  mileage_log before bills; bill_lines (already gone) before order_lines; order_lines before
  *  orders. */
 const TRANSACTIONAL_TABLES = [
+  // Points at bills, so it goes before them.
+  "auto_cash_sales",
   "bill_lines",
   "pending_transactions",
   "mileage_log",
@@ -32,6 +34,7 @@ const TRANSACTIONAL_TABLES = [
   // Before shifts, which a reading points at. Its photo files stay on disk, so restoring the
   // backup taken first brings the readings back with their photos.
   "pump_readings",
+  "dip_readings",
   "shifts",
   "opening_balances",
 ];
@@ -49,6 +52,7 @@ const AUTOINCREMENT_TABLES = [
   "print_jobs",
   "print_station_tests",
   "pump_readings",
+  "dip_readings",
 ];
 
 /**

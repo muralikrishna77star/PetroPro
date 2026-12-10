@@ -121,12 +121,168 @@ export interface PumpReadingInput {
   photo: string;
 }
 
-/** What the entry screen needs to open: the station, the day, its shifts and active pumps. */
+/** A station reading shift. start_time ('HH:MM', station time) splits bills by shift; a shift
+ *  runs until the next one starts. Null when not set. */
+export interface ReadingShift {
+  name: string;
+  start_time: string | null;
+}
+
+/** What the entry screen needs to open: the station, the day, its shifts, active pumps and tanks. */
 export interface PumpReadingContext {
   station_name: string;
   business_date: string;
   shifts: string[];
+  shift_times: ReadingShift[];
   pumps: (Pump & { nozzles: PumpNozzle[] })[];
+  tanks: (Tank & { chart: TankChartPoint[] })[];
+}
+
+/** An underground tank holding one fuel. chart_points 0 means dips are taken in litres. */
+export interface Tank {
+  code: string;
+  name: string;
+  item_code: string;
+  item_name: string;
+  capacity_litres: number | null;
+  active: number;
+  chart_points: number;
+  chart_max_cm: number | null;
+}
+
+export interface TankInput {
+  code?: string;
+  name: string;
+  item_code: string;
+  capacity_litres: number | null;
+  active?: boolean;
+}
+
+/** One row of a tank's calibration chart: litres at a dip in cm. */
+export interface TankChartPoint {
+  dip_cm: number;
+  litres: number;
+}
+
+export interface DipReading {
+  id: number;
+  tank_code: string;
+  tank_name: string;
+  item_code: string;
+  item_name: string;
+  business_date: string;
+  shift: string;
+  dip_cm: number | null;
+  litres: number;
+  has_photo: boolean;
+  notes: string | null;
+  entered_by: string;
+  entered_by_name: string | null;
+  entered_at: string;
+  status: "active" | "void";
+  voided_by: string | null;
+  voided_at: string | null;
+  void_reason: string | null;
+}
+
+export interface DipReadingInput {
+  tank_code: string;
+  shift: string;
+  /** Required for a tank with a chart; litres are worked out from it. */
+  dip_cm?: number | null;
+  /** Required for a tank without a chart. */
+  litres?: number | null;
+  notes?: string;
+  photo?: string | null;
+}
+
+/** The Daily MIS for one date and one reading shift (null: the whole day). */
+export interface DailyMis {
+  business_date: string;
+  running_date: string;
+  shift: string | null;
+  shifts: ReadingShift[];
+  /** Whether every shift has a start time, so bills can be split by shift. */
+  shift_times_set: boolean;
+  totals: { meter_litres: number; meter_amount: number; billed_amount: number | null; difference: number | null };
+  meter: {
+    nozzle_id: number;
+    pump_code: string;
+    pump_name: string;
+    nozzle_no: string;
+    item_code: string;
+    item_name: string;
+    reading_id: number | null;
+    readings: number;
+    opening: number | null;
+    closing: number | null;
+    testing: number;
+    litres: number;
+    rate: number | null;
+    amount: number;
+    has_photo: boolean;
+    entered_by_name: string | null;
+  }[];
+  fuels: {
+    item_code: string;
+    item_name: string;
+    rate: number;
+    meter_litres: number;
+    meter_amount: number;
+    billed_litres: number | null;
+    billed_amount: number | null;
+    unbilled_litres: number | null;
+    unbilled_amount: number | null;
+  }[];
+  missing: PumpReadingDay["missing"];
+  tanks: {
+    tank_code: string;
+    tank_name: string;
+    item_code: string;
+    item_name: string;
+    capacity_litres: number | null;
+    reading_id: number | null;
+    shift: string | null;
+    dip_cm: number | null;
+    litres: number | null;
+    has_photo: boolean;
+    entered_by_name: string | null;
+    /** Room left in the tank: capacity less the dip. */
+    ullage: number | null;
+  }[];
+  stock: {
+    item_code: string;
+    item_name: string;
+    opening: number;
+    receipts: number;
+    sales: number;
+    book_closing: number;
+    dip_stock: number | null;
+    /** Dip less book closing: positive is a gain, negative a loss. */
+    variance: number | null;
+  }[];
+  sales: {
+    /** False when a shift was chosen but the shifts have no start times. */
+    available: boolean;
+    items: { item_code: string; item_name: string; qty: number; amount: number; bills: number }[];
+    payments: { payment_type: string; amount: number; bills: number }[];
+  };
+  receipts: { rec_no: number; rec_date: string; customer_code: string; customer_name: string | null; mode: string; cheque_no: string | null; bank_name: string | null; amount: number }[];
+  purchases: { id: number; pur_date: string; item_code: string; item_name: string; qty: number; value: number; invoice_no: string | null }[];
+  auto_cash_sales: { bill_no: number; bill_number: number | null; shift: string | null; item_code: string; item_name: string; litres: number; amount: number; status: string; created_by: string; created_at: string }[];
+  auto_cash: {
+    allowed: boolean;
+    plan: { shift: string | null; unread: number; fuels: { item_code: string; item_name: string; litres: number; rate: number; amount: number }[] }[];
+  };
+}
+
+export interface AutoCashSaleBill {
+  bill_no: number;
+  bill_number: number | null;
+  shift: string | null;
+  item_code: string;
+  litres: number;
+  amount: number;
 }
 
 /** Meter sales against billed sales for one fuel on one business date. */
@@ -145,6 +301,7 @@ export interface PumpReconciliationRow {
 export interface PumpReadingDay {
   business_date: string;
   readings: PumpReading[];
+  dips: DipReading[];
   reconciliation: PumpReconciliationRow[];
   /** Active nozzles with no live reading yet, per shift, so a missing one stands out. */
   missing: { shift: string; nozzles: { nozzle_id: number; pump_name: string; nozzle_no: string }[] }[];
@@ -316,6 +473,10 @@ export interface StockRow {
   closing: number;
   balance: number;
   closed: number;
+  /** The day's dip stock (each tank's last dip, summed), once every tank of the fuel is dipped. */
+  dip_stock?: number | null;
+  /** Dip less book closing: positive is a gain, negative a loss. */
+  dip_variance?: number | null;
 }
 
 /** Opening/purchases/consumption/closing per item, bucketed by period (Day/Week/Month/Quarter/

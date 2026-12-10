@@ -10,7 +10,20 @@ import { cn } from "@/lib/cn";
  * once it scrolls into view, so a day of readings doesn't pull every photo over mobile data at once.
  * Tap to see it full screen.
  */
-export function MeterPhoto({ token, readingId, caption, className }: { token: string; readingId: number; caption: string; className?: string }) {
+export function MeterPhoto({
+  token,
+  readingId,
+  caption,
+  className,
+  kind = "pump",
+}: {
+  token: string;
+  readingId: number;
+  caption: string;
+  className?: string;
+  /** A pump meter reading's photo, or a tank dip's. */
+  kind?: "pump" | "dip";
+}) {
   const ref = useRef<HTMLButtonElement>(null);
   const [visible, setVisible] = useState(false);
   const [url, setUrl] = useState<string | null>(null);
@@ -42,8 +55,7 @@ export function MeterPhoto({ token, readingId, caption, className }: { token: st
     if (!visible) return;
     let objectUrl: string | null = null;
     let cancelled = false;
-    api
-      .pumpReadingPhoto(token, readingId)
+    (kind === "dip" ? api.dipReadingPhoto : api.pumpReadingPhoto)(token, readingId)
       .then((u) => {
         if (cancelled) URL.revokeObjectURL(u);
         else {
@@ -56,7 +68,7 @@ export function MeterPhoto({ token, readingId, caption, className }: { token: st
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [visible, token, readingId]);
+  }, [visible, token, readingId, kind]);
 
   return (
     <>

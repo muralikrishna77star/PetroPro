@@ -104,7 +104,7 @@ export default async function pumpReadingRoutes(fastify: FastifyInstance) {
     },
   );
 
-  fastify.put<{ Body: { shifts: string[] } }>(
+  fastify.put<{ Body: { shifts: unknown } }>(
     "/pump-readings/shifts",
     { preHandler: fastify.requireRole("super_admin", "owner") },
     async (request, reply) => {
@@ -117,7 +117,7 @@ export default async function pumpReadingRoutes(fastify: FastifyInstance) {
           entity_id: "reading_shifts",
           details: { shifts },
         });
-        return { shifts };
+        return { shifts: shifts.map((s) => s.name), shift_times: shifts };
       } catch (err) {
         return sendError(reply, err);
       }

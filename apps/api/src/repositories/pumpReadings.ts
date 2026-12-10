@@ -77,25 +77,33 @@ function shape(row: Record<string, unknown> | undefined): PumpReading | undefine
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+export interface ReadingShift {
+  name: string;
+  /** 'HH:MM' in station time, or null when not set. */
+  start_time: string | null;
+}
+
 export const readingShiftsRepo = {
   list(): string[] {
-    return (db.prepare("SELECT name FROM reading_shifts ORDER BY sort_order, name").all() as { name: string }[]).map(
-      (r) => r.name,
-    );
+    return readingShiftsRepo.listWithTimes().map((s) => s.name);
   },
 
-  replace(names: string[]): string[] {
+  listWithTimes(): ReadingShift[] {
+    return db.prepare("SELECT name, start_time FROM reading_shifts ORDER BY sort_order, name").all() as unknown as ReadingShift[];
+  },
+
+  replace(shifts: ReadingShift[]): ReadingShift[] {
     db.exec("BEGIN");
     try {
       db.exec("DELETE FROM reading_shifts");
-      const insert = db.prepare("INSERT INTO reading_shifts (name, sort_order) VALUES (?, ?)");
-      names.forEach((name, i) => insert.run(name, i + 1));
+      const insert = db.prepare("INSERT INTO reading_shifts (name, sort_order, start_time) VALUES (?, ?, ?)");
+      shifts.forEach((s, i) => insert.run(s.name, i + 1, s.start_time));
       db.exec("COMMIT");
     } catch (err) {
       db.exec("ROLLBACK");
       throw err;
     }
-    return readingShiftsRepo.list();
+    return readingShiftsRepo.listWithTimes();
   },
 };
 

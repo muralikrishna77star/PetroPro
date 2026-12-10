@@ -16,6 +16,8 @@ import { groupsRepo } from "../repositories/groups.js";
 import { itemsRepo } from "../repositories/items.js";
 import { pumpsRepo } from "../repositories/pumps.js";
 import { pumpReadingsRepo, readingShiftsRepo } from "../repositories/pumpReadings.js";
+import { dipReadingsRepo, tanksRepo } from "../repositories/tanks.js";
+import { litresAtDip } from "../services/dipReadings.js";
 import { tenantsRepo } from "../repositories/tenants.js";
 import { customersRepo } from "../repositories/customers.js";
 import { vehiclesRepo } from "../repositories/vehicles.js";
@@ -109,7 +111,10 @@ for (const [code, name] of [["P1", "Pump 1 - Petrol"], ["P2", "Pump 2 - Diesel"]
 }
 
 // One meter per fuel on each pump; P3 is a two-nozzle dispenser. Readings run on two station shifts.
-readingShiftsRepo.replace(["Morning", "Evening"]);
+readingShiftsRepo.replace([
+  { name: "Morning", start_time: "06:00" },
+  { name: "Evening", start_time: "14:00" },
+]);
 const NOZZLES = (
   [
     ["P1", "1", "PET", 284512.4],
@@ -122,6 +127,70 @@ const NOZZLES = (
   ...pumpsRepo.createNozzle(pump, { nozzle_no, item_code, opening_meter }),
   meter: opening_meter as number,
 }));
+
+// Underground tanks. Petrol and diesel have calibration charts, worked out here for a horizontal
+// cylinder every 5 cm (an oil company's chart reads the same way); premium has none, so its dips
+// are taken in litres.
+function cylinderChart(capacity: number, diameterCm: number): { dip_cm: number; litres: number }[] {
+  const r = diameterCm / 2;
+  const length = (capacity * 1000) / (Math.PI * r * r);
+  const points = [];
+  for (let h = 0; h <= diameterCm; h += 5) {
+    const area = r * r * Math.acos((r - h) / r) - (r - h) * Math.sqrt(Math.max(0, 2 * r * h - h * h));
+    points.push({ dip_cm: h, litres: round2((area * length) / 1000) });
+  }
+  return points;
+}
+for (const [code, name, item, capacity, diameter] of [
+  ["T1", "Tank 1 - Petrol", "PET", 20000, 240],
+  ["T2", "Tank 2 - Diesel", "DSL", 20000, 240],
+  ["T3", "Tank 3 - Premium", "XP95", 10000, 0],
+] as const) {
+  if (tanksRepo.get(code)) continue;
+  tanksRepo.create({ code, name, item_code: item, capacity_litres: capacity });
+  if (diameter) tanksRepo.replaceChart(code, cylinderChart(capacity, diameter));
+}
+
+/** A dip for each tank at the end of a shift: book stock less what the meters show went out
+ *  without a bill, less a little evaporation. Charted tanks are dipped in cm off the chart. */
+function takeDips(date: string, shift: string, attendant: string, readAt: number) {
+  for (const tank of tanksRepo.list()) {
+    const book = stockRepo.getRow(tank.item_code, date)?.closing ?? 0;
+    const meter = (db.prepare("SELECT COALESCE(SUM(litres), 0) AS l FROM pump_readings WHERE business_date = ? AND item_code = ? AND status = 'active'").get(date, tank.item_code) as { l: number }).l;
+    const billed = (
+      db
+        .prepare(
+          `SELECT COALESCE(SUM(bl.qty), 0) AS l FROM bill_lines bl JOIN bills b ON b.bill_no = bl.bill_no
+            WHERE b.status != 'cancelled' AND date(b.bill_date) = ? AND bl.item_code = ?`,
+        )
+        .get(date, tank.item_code) as { l: number }
+    ).l;
+    let litres = Math.max(0, book - Math.max(0, meter - billed)) * (1 - between(0.0005, 0.002));
+    litres = Math.min(litres, tank.capacity_litres ?? litres);
+    let dipCm: number | null = null;
+    if (tank.chart_points > 0) {
+      const chart = tanksRepo.chart(tank.code);
+      const upper = chart.findIndex((p) => p.litres >= litres);
+      const hi = chart[Math.max(upper, 1)];
+      const lo = chart[Math.max(upper, 1) - 1];
+      dipCm = Math.round((lo.dip_cm + ((litres - lo.litres) * (hi.dip_cm - lo.dip_cm)) / (hi.litres - lo.litres || 1)) * 10) / 10;
+      litres = litresAtDip(chart, dipCm) ?? litres;
+    }
+    const dip = dipReadingsRepo.create({
+      tank_code: tank.code,
+      item_code: tank.item_code,
+      business_date: date,
+      shift,
+      dip_cm: dipCm,
+      litres: round2(litres),
+      photo_file: null,
+      photo_bytes: null,
+      notes: null,
+      entered_by: attendant,
+    });
+    db.prepare("UPDATE dip_readings SET entered_at = ? WHERE id = ?").run(stamp(date, readAt + 20).utc, dip.id);
+  }
+}
 
 // --- Credit and fleet customers --------------------------------------------------------------
 const CUSTOMERS = [
@@ -291,7 +360,7 @@ for (let d = 0; d < DEMO_DAYS; d++) {
   // Tanker loads arrive in the morning, sized to what the station sells.
   if (d % 6 === 0) recordPurchase({ item_code: "DSL", qty: 12000, value: round2(12000 * 89.4), pur_date: date, invoice_no: `INV-${invoiceNo++}` });
   if (d % 8 === 1) recordPurchase({ item_code: "PET", qty: 6000, value: round2(6000 * 97.1), pur_date: date, invoice_no: `INV-${invoiceNo++}` });
-  if (d === 15) recordPurchase({ item_code: "XP95", qty: 2000, value: round2(2000 * 104.8), pur_date: date, invoice_no: `INV-${invoiceNo++}` });
+  if (d % 9 === 2) recordPurchase({ item_code: "XP95", qty: 2000, value: round2(2000 * 104.8), pur_date: date, invoice_no: `INV-${invoiceNo++}` });
   if (d % 7 === 3) {
     recordPurchase({ item_code: "LEO1", qty: 24, value: round2(24 * 330), pur_date: date, invoice_no: `INV-${invoiceNo++}`, vat_amount: round2(24 * 330 * 0.18) });
     recordPurchase({ item_code: "LDEF", qty: 10, value: round2(10 * 990), pur_date: date, invoice_no: `INV-${invoiceNo++}`, vat_amount: round2(10 * 990 * 0.18) });
@@ -333,6 +402,7 @@ for (let d = 0; d < DEMO_DAYS; d++) {
   }
 
   takeReadings(date, READING_SHIFTS);
+  takeDips(date, "Evening", "attendant2", READING_SHIFTS[1].readAt);
   stockRepo.closeDay(date);
 }
 
@@ -350,6 +420,7 @@ for (const [i, minute] of todayMinutes.entries()) {
 for (const s of todays) db.prepare("UPDATE bills SET bill_date = ?, local_time = ? WHERE bill_no = ?").run(s.utc, s.local, s.billNo);
 // This morning's readings are in, bar Pump 4, so the Pump Readings screen shows one still to read.
 takeReadings(today, [{ ...READING_SHIFTS[0], readAt: minuteNow }], [4]);
+takeDips(today, "Morning", "attendant1", minuteNow);
 
 // Attendant entries waiting at the cashier's queue.
 for (const [i, v] of fleet.slice(0, 4).entries()) {
@@ -375,5 +446,5 @@ console.log(
   `Demo station ready in ${db.location() ?? "memory"}: ${count("SELECT count(*) AS n FROM bills")} bills, ` +
     `${count("SELECT count(*) AS n FROM purchases")} purchases, ${count("SELECT count(*) AS n FROM receipts")} receipts, ` +
     `${count("SELECT count(*) AS n FROM pending_transactions WHERE status = 'pending'")} entries waiting, ` +
-    `${count("SELECT count(*) AS n FROM pump_readings")} pump readings. Sign in as admin / admin123.`,
+    `${count("SELECT count(*) AS n FROM pump_readings")} pump readings, ${count("SELECT count(*) AS n FROM dip_readings")} dips. Sign in as admin / admin123.`,
 );

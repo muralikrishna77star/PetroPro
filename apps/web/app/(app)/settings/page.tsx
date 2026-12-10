@@ -16,6 +16,7 @@ import { useRequireSession } from "@/lib/useSession";
 import { Card } from "@/components/Card";
 import { Combobox } from "@/components/ui/Combobox";
 import { PumpSetup } from "@/components/PumpSetup";
+import { TankSetup } from "@/components/TankSetup";
 import type { BillNumbering } from "@petropro/shared-types";
 
 export default function SettingsPage() {
@@ -28,6 +29,7 @@ export default function SettingsPage() {
           <>
             <TenantSection token={session.token} />
             <PumpSetup token={session.token} />
+            <TankSetup token={session.token} />
             <OperationalFlagsSection
               token={session.token}
               editable={session.role === "super_admin" || session.role === "owner"}

@@ -696,7 +696,7 @@ function ReportTable({ reportType, rows, items }: { reportType: ReportType; rows
       const data = rows as StockRow[];
       return (
         <Table
-          headers={["Item", "Date", "Opening", "Receipts", "Sales", "Closing", "Balance"]}
+          headers={["Item", "Date", "Opening", "Receipts", "Sales", "Closing", "Balance", "Dip stock", "Gain / loss"]}
           rows={data.map((r) => [
             r.item_code,
             r.sdate,
@@ -705,6 +705,8 @@ function ReportTable({ reportType, rows, items }: { reportType: ReportType; rows
             qty(r.sales, r.item_code),
             qty(r.closing, r.item_code),
             qty(r.balance, r.item_code),
+            r.dip_stock != null ? qty(r.dip_stock, r.item_code) : "—",
+            r.dip_variance != null ? `${r.dip_variance > 0 ? "+" : ""}${qty(r.dip_variance, r.item_code)}` : "—",
           ])}
         />
       );
