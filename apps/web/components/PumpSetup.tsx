@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, type Item, type Pump, type PumpLayoutPump, type PumpNozzle } from "@/lib/api";
+import { api, ApiError, type Item, type Pump, type PumpLayoutPump, type PumpNozzle, type ReadingShift } from "@/lib/api";
 import { Card } from "@/components/Card";
 import { Combobox } from "@/components/ui/Combobox";
 import { cn } from "@/lib/cn";
@@ -272,7 +272,7 @@ export function PumpSetup({ token }: { token: string }) {
 }
 
 function ReadingShifts({ token }: { token: string }) {
-  const [shifts, setShifts] = useState<string[]>([]);
+  const [shifts, setShifts] = useState<ReadingShift[]>([]);
   const [newShift, setNewShift] = useState("");
   const [dirty, setDirty] = useState(false);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
@@ -280,11 +280,11 @@ function ReadingShifts({ token }: { token: string }) {
   useEffect(() => {
     api
       .getPumpReadingContext(token)
-      .then((ctx) => setShifts(ctx.shifts))
+      .then((ctx) => setShifts(ctx.shift_times))
       .catch(() => undefined);
   }, [token]);
 
-  function change(next: string[]) {
+  function change(next: ReadingShift[]) {
     setShifts(next);
     setDirty(true);
     setMessage(null);
@@ -293,7 +293,7 @@ function ReadingShifts({ token }: { token: string }) {
   async function save() {
     try {
       const res = await api.updateReadingShifts(token, shifts);
-      setShifts(res.shifts);
+      setShifts(res.shift_times);
       setDirty(false);
       setMessage({ kind: "ok", text: "Saved." });
     } catch (err) {
@@ -301,32 +301,55 @@ function ReadingShifts({ token }: { token: string }) {
     }
   }
 
+  const missingTimes = shifts.some((s) => !s.start_time);
+
   return (
     <div className="mt-6 border-t border-border pt-4">
       <h3 className="mb-1 font-semibold">Reading shifts</h3>
       <p className="mb-3 text-sm text-fg-muted">
-        The shifts a meter reading is taken for, in the order they run in a day. Each nozzle gets one reading per
-        shift per day.
+        The shifts meter and dip readings are taken for, in the order they run in a day. Each nozzle and tank gets one
+        reading per shift per day. With a start time on every shift, the Daily MIS splits bills by shift: a shift runs
+        until the next one starts, past midnight if need be.
       </p>
-      <div className="mb-3 flex flex-wrap gap-2">
+      <ul className="mb-3 flex flex-col gap-2">
         {shifts.map((s, i) => (
-          <span key={s} className="flex items-center gap-1 rounded-full bg-card-hover px-3 py-1 text-sm">
-            {s}
+          <li key={i} className="flex flex-wrap items-center gap-2 text-sm">
+            <input
+              className={cn(inputClass, "w-40")}
+              value={s.name}
+              aria-label="Shift name"
+              maxLength={30}
+              onChange={(e) => change(shifts.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
+            />
+            <label className="flex items-center gap-1 text-fg-muted">
+              starts
+              <input
+                type="time"
+                className={cn(inputClass, "w-32")}
+                value={s.start_time ?? ""}
+                onChange={(e) => change(shifts.map((x, j) => (j === i ? { ...x, start_time: e.target.value || null } : x)))}
+              />
+            </label>
             <button
               type="button"
-              aria-label={`Remove ${s}`}
+              aria-label={`Remove ${s.name}`}
               onClick={() => change(shifts.filter((_, j) => j !== i))}
-              className="text-fg-muted hover:text-error"
+              className="text-xs text-fg-muted underline hover:text-error"
             >
-              ×
+              Remove
             </button>
-          </span>
+          </li>
         ))}
-      </div>
+      </ul>
+      {missingTimes && shifts.length > 0 && (
+        <p className="mb-3 text-xs text-warning">
+          Without a start time on every shift, the Daily MIS compares meters with bills for the whole day only.
+        </p>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (newShift.trim()) change([...shifts, newShift.trim()]);
+          if (newShift.trim()) change([...shifts, { name: newShift.trim(), start_time: null }]);
           setNewShift("");
         }}
         className="flex flex-wrap gap-2"

@@ -601,6 +601,72 @@ export function applySchema(db: DatabaseSync): void {
     db.exec("INSERT INTO reading_shifts (name, sort_order) VALUES ('Shift 1', 1), ('Shift 2', 2), ('Shift 3', 3)");
   }
 
+  // Daily MIS (services/dailyMis.ts). A reading shift's start time ('HH:MM', station time) lets
+  // bills be split by shift: a shift runs from its start until the next shift starts, wrapping
+  // past midnight. Without times on every shift, bills are compared for the whole day only.
+  ensureColumn(db, "reading_shifts", "start_time", "TEXT");
+  // Set only on bills made by Auto Cash Sale, which belong to the shift they were made for
+  // whatever the clock said when they were made. Other bills fall in a shift by their time.
+  ensureColumn(db, "bills", "reading_shift", "TEXT");
+  db.exec(`
+    -- Underground tanks, each holding one fuel (no legacy analog). A dip is read off the tank's
+    -- calibration chart: dip in cm -> litres. Tanks without a chart take dips in litres.
+    CREATE TABLE IF NOT EXISTS tanks (
+      code TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      item_code TEXT NOT NULL REFERENCES items(code),
+      capacity_litres REAL,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    -- The tank's calibration chart, from the oil company: litres at each dip in cm. Between two
+    -- points litres are interpolated in a straight line.
+    CREATE TABLE IF NOT EXISTS tank_chart (
+      tank_code TEXT NOT NULL REFERENCES tanks(code),
+      dip_cm REAL NOT NULL,
+      litres REAL NOT NULL,
+      PRIMARY KEY (tank_code, dip_cm)
+    );
+
+    -- One live dip per tank per reading shift per business date. item_code is copied at entry,
+    -- like pump_readings. Dips never change book stock: the stock day-book shows them beside it.
+    CREATE TABLE IF NOT EXISTS dip_readings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      tank_code TEXT NOT NULL REFERENCES tanks(code),
+      item_code TEXT NOT NULL REFERENCES items(code),
+      business_date TEXT NOT NULL,
+      shift TEXT NOT NULL,
+      dip_cm REAL,
+      litres REAL NOT NULL,
+      photo_file TEXT,
+      photo_bytes INTEGER,
+      notes TEXT,
+      entered_by TEXT NOT NULL REFERENCES users(user_id),
+      entered_at TEXT NOT NULL DEFAULT (datetime('now')),
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'void')),
+      voided_by TEXT REFERENCES users(user_id),
+      voided_at TEXT,
+      void_reason TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_dip_readings_date ON dip_readings(business_date);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_dip_readings_one_per_shift
+      ON dip_readings(tank_code, business_date, shift) WHERE status = 'active';
+
+    -- Cash bills made by the Daily MIS's Auto Cash Sale for fuel the meters show but no bill
+    -- covered. shift is NULL when made for a whole day whose shifts have no start times.
+    CREATE TABLE IF NOT EXISTS auto_cash_sales (
+      bill_no INTEGER PRIMARY KEY REFERENCES bills(bill_no),
+      business_date TEXT NOT NULL,
+      shift TEXT,
+      item_code TEXT NOT NULL REFERENCES items(code),
+      litres REAL NOT NULL,
+      created_by TEXT NOT NULL REFERENCES users(user_id),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_auto_cash_sales_date ON auto_cash_sales(business_date);
+  `);
+
   db.exec(
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_pending_transactions_client_ref ON pending_transactions(client_ref) WHERE client_ref IS NOT NULL",
   );

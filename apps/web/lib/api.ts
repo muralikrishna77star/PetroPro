@@ -51,6 +51,14 @@ import type {
   PumpReadingContext,
   PumpReadingDay,
   PumpReadingInput,
+  ReadingShift,
+  Tank,
+  TankInput,
+  TankChartPoint,
+  DipReading,
+  DipReadingInput,
+  DailyMis,
+  AutoCashSaleBill,
   PumpReconciliationRow,
   PublicInvoice,
   Purchase,
@@ -159,6 +167,14 @@ export type {
   PumpReadingContext,
   PumpReadingDay,
   PumpReadingInput,
+  ReadingShift,
+  Tank,
+  TankInput,
+  TankChartPoint,
+  DipReading,
+  DipReadingInput,
+  DailyMis,
+  AutoCashSaleBill,
   PumpReconciliationRow,
   PublicInvoice,
   Purchase,
@@ -386,8 +402,48 @@ export const api = {
   voidPumpReading: (token: string, id: number, reason: string) =>
     request<PumpReading>(`/pump-readings/${id}/void`, { method: "POST", token, body: { reason } }),
 
-  updateReadingShifts: (token: string, shifts: string[]) =>
-    request<{ shifts: string[] }>("/pump-readings/shifts", { method: "PUT", token, body: { shifts } }),
+  /** Shift names in order, each with an optional start time ('HH:MM') that splits bills by shift. */
+  updateReadingShifts: (token: string, shifts: ReadingShift[]) =>
+    request<{ shifts: string[]; shift_times: ReadingShift[] }>("/pump-readings/shifts", { method: "PUT", token, body: { shifts } }),
+
+  listTanks: (token: string) => request<Tank[]>("/tanks", { token }),
+
+  createTank: (token: string, body: TankInput) => request<Tank>("/tanks", { method: "POST", token, body }),
+
+  updateTank: (token: string, code: string, body: TankInput) =>
+    request<Tank>(`/tanks/${encodeURIComponent(code)}`, { method: "PUT", token, body }),
+
+  getTankChart: (token: string, code: string) => request<TankChartPoint[]>(`/tanks/${encodeURIComponent(code)}/chart`, { token }),
+
+  /** Replaces the whole chart; an empty list removes it. */
+  saveTankChart: (token: string, code: string, points: TankChartPoint[]) =>
+    request<TankChartPoint[]>(`/tanks/${encodeURIComponent(code)}/chart`, { method: "PUT", token, body: { points } }),
+
+  recordDipReading: (token: string, body: DipReadingInput) =>
+    request<DipReading>("/dip-readings", { method: "POST", token, body }),
+
+  voidDipReading: (token: string, id: number, reason: string) =>
+    request<DipReading>(`/dip-readings/${id}/void`, { method: "POST", token, body: { reason } }),
+
+  dipReadingPhoto: async (token: string, id: number): Promise<string> => {
+    const res = await authedFetch(`${API_URL}/dip-readings/${id}/photo`, token);
+    if (!res.ok) throw new ApiError("Could not load the photo", res.status);
+    return URL.createObjectURL(await res.blob());
+  },
+
+  /** The Daily MIS for a date and a reading shift; an empty shift is the whole day. */
+  getDailyMis: (token: string, date: string, shift: string) =>
+    request<DailyMis>(`/daily-mis?${new URLSearchParams({ date, shift })}`, { token }),
+
+  downloadDailyMis: (token: string, date: string, shift: string) =>
+    downloadAuthed(
+      `${API_URL}/daily-mis.xlsx?${new URLSearchParams({ date, shift })}`,
+      token,
+      `daily-mis-${date}${shift ? `-${shift.replace(/[^A-Za-z0-9]+/g, "-")}` : ""}.xlsx`,
+    ),
+
+  autoCashSale: (token: string, date: string, shift: string) =>
+    request<{ bills: AutoCashSaleBill[] }>("/daily-mis/auto-cash-sale", { method: "POST", token, body: { date, shift } }),
 
   /** The meter photo, as an object URL the caller revokes. It needs the staff token, so an <img src>
    *  straight at the API wouldn't load. */

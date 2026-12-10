@@ -63,3 +63,20 @@ export async function compressMeterPhoto(file: File): Promise<string> {
   if ("close" in source && typeof source.close === "function") source.close();
   return canvas.toDataURL("image/jpeg", QUALITY);
 }
+
+/** Litres at a dip off a tank's calibration chart, as the server works it out: exact on a chart
+ *  row, a straight line between two rows, and null off the chart or with no chart. */
+export function litresAtDip(chart: { dip_cm: number; litres: number }[], dipCm: number): number | null {
+  if (chart.length === 0 || !Number.isFinite(dipCm)) return null;
+  const points = [...chart].sort((a, b) => a.dip_cm - b.dip_cm);
+  if (dipCm < points[0].dip_cm || dipCm > points[points.length - 1].dip_cm) return null;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    if (p.dip_cm === dipCm) return Math.round(p.litres * 100) / 100;
+    const next = points[i + 1];
+    if (next && dipCm > p.dip_cm && dipCm < next.dip_cm) {
+      return Math.round((p.litres + ((dipCm - p.dip_cm) * (next.litres - p.litres)) / (next.dip_cm - p.dip_cm)) * 100) / 100;
+    }
+  }
+  return null;
+}
