@@ -16,7 +16,7 @@ export interface Customer {
   report_style: "legacy" | "modern";
 }
 
-export type CustomerWithAuth = Customer & { password_hash: string | null; google_sub: string | null };
+export type CustomerWithAuth = Customer & { password_hash: string | null; password_enc: string | null; google_sub: string | null };
 
 export type CustomerInput = Omit<Customer, "due_amount" | "report_style"> & { due_amount?: number };
 
@@ -47,6 +47,23 @@ export const customersRepo = {
     return db.prepare("SELECT * FROM customers WHERE email = ?").get(email) as CustomerWithAuth | undefined;
   },
 
+  /**
+   * The customer a portal sign-in names: an email (anything with '@', any case) or a customer code,
+   * exact first, then in any case when only one customer matches. Includes `password_hash`.
+   */
+  getByLogin(login: string): CustomerWithAuth | undefined {
+    const value = login.trim();
+    if (!value) return undefined;
+    if (value.includes("@")) {
+      const rows = db.prepare("SELECT * FROM customers WHERE lower(email) = lower(?)").all(value) as unknown as CustomerWithAuth[];
+      return rows.length === 1 ? rows[0] : undefined;
+    }
+    const exact = db.prepare("SELECT * FROM customers WHERE code = ?").get(value) as CustomerWithAuth | undefined;
+    if (exact) return exact;
+    const rows = db.prepare("SELECT * FROM customers WHERE upper(code) = upper(?)").all(value) as unknown as CustomerWithAuth[];
+    return rows.length === 1 ? rows[0] : undefined;
+  },
+
   create(input: CustomerInput): Customer {
     db.prepare(
       `INSERT INTO customers (
@@ -65,7 +82,7 @@ export const customersRepo = {
       input.service_charge ?? 0,
       input.tin_no ?? null,
       input.gst_no ?? null,
-      input.email ?? null,
+      input.email?.trim() || null,
     );
     return customersRepo.get(input.code) as Customer;
   },
@@ -86,7 +103,7 @@ export const customersRepo = {
       input.service_charge ?? 0,
       input.tin_no ?? null,
       input.gst_no ?? null,
-      input.email ?? null,
+      input.email?.trim() || null,
       code,
     );
     return customersRepo.get(code);
@@ -97,8 +114,9 @@ export const customersRepo = {
     return customersRepo.get(code);
   },
 
-  setPasswordHash(code: string, passwordHash: string): void {
-    db.prepare("UPDATE customers SET password_hash = ? WHERE code = ?").run(passwordHash, code);
+  /** `passwordEnc` is the encrypted copy staff can look up; null clears it (none to show). */
+  setPasswordHash(code: string, passwordHash: string, passwordEnc: string | null = null): void {
+    db.prepare("UPDATE customers SET password_hash = ?, password_enc = ? WHERE code = ?").run(passwordHash, passwordEnc, code);
   },
 
   adjustDueAmount(code: string, delta: number): void {

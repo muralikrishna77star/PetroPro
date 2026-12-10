@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/Input";
 
 export default function CustomerLoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("");
+  const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -29,7 +29,7 @@ export default function CustomerLoginPage() {
     setError(null);
     setLoading(true);
     try {
-      const { token, customer } = await customerApi.login(email, password);
+      const { token, customer } = await customerApi.login(login, password);
       saveCustomerSession({ token, customerCode: customer.code, name: customer.name });
       router.push("/customer/reports");
     } catch (err) {
@@ -59,14 +59,16 @@ export default function CustomerLoginPage() {
         </div>
 
         <p className="mb-4 text-sm text-fg-muted">View your purchases, credit statement and payments online.</p>
-        <label htmlFor="customer-email" className="mb-1 block text-sm font-medium text-fg-muted">Email</label>
+        <label htmlFor="customer-login" className="mb-1 block text-sm font-medium text-fg-muted">Customer code or email</label>
         <Input
-          id="customer-email"
-          type="email"
+          id="customer-login"
+          type="text"
           className="mb-4"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          value={login}
+          onChange={(e) => setLogin(e.target.value)}
           autoComplete="username"
+          autoCapitalize="characters"
+          spellCheck={false}
           required
         />
 
@@ -88,7 +90,7 @@ export default function CustomerLoginPage() {
         </Button>
 
         <a href={`${API_URL}/auth/google/customer`} className="mt-4 flex min-h-10 items-center justify-center rounded-lg border border-border px-4 py-2 text-sm font-medium text-fg hover:bg-card-hover">Continue with Google</a>
-        <p className="mt-2 text-center text-xs text-fg-muted">Use your registered Gmail address. Confirm your PetroPro customer password once to link your account.</p>
+        <p className="mt-2 text-center text-xs text-fg-muted">Google works if the station has your Gmail address. Confirm your PetroPro customer password once to link your account.</p>
         <p className="mt-4 text-center text-xs text-fg-muted">
           Don&apos;t have a password yet? Ask the station to set one up for you.
         </p>
