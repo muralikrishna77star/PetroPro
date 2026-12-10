@@ -193,7 +193,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
       "Click a customer to see their details and ledger.",
       "When they pay, use Record a receipt. Their dues go down at once.",
       "Use Set opening balance for dues carried over from before PetroPro.",
-      "To give them access to the customer portal, save their email under Customer Login and press Set/reset password. Pass the temporary password on to them.",
+      "To give them access to the customer portal, type a password under Customer Login and press Set password (leave it blank to have one made up). Give them their customer code and the password. Email is optional. Show brings the password back up if they forget it.",
     ],
     tips: [
       "The WhatsApp number is used by Send Invoice to send credit bills to the customer.",
@@ -287,7 +287,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     where: "Customer login, linked from the staff login page",
     intro: "Credit customers can check their own account without calling the station.",
     steps: [
-      "The customer opens Customer login and signs in with the email and password you set for them, or with Google.",
+      "The customer opens Customer login and signs in with their customer code (or email) and the password you set for them, or with Google.",
       "They see their purchases, payments, ledger and credit statement.",
       "Fleet customers also see mileage for each of their vehicles.",
       "Under Purchase orders they order fuel and other items for one of their vehicles. They can allow the station to add other essential items at billing.",

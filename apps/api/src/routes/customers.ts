@@ -4,6 +4,11 @@ import { customersRepo, type CustomerInput } from "../repositories/customers.js"
 import { setOpeningBalance } from "../services/customerAccounts.js";
 import { auditLogsRepo } from "../repositories/auditLogs.js";
 import { hashPassword } from "../services/auth.js";
+import {
+  customerPasswordProblem,
+  decryptCustomerPassword,
+  encryptCustomerPassword,
+} from "../services/customerPasswords.js";
 
 function generateTempPassword(): string {
   return crypto.randomBytes(6).toString("hex");
@@ -55,28 +60,53 @@ export default async function customerRoutes(fastify: FastifyInstance) {
     },
   );
 
-  // Provisions/resets a customer's Order Entry login (routes/customerAuth.ts). No self-signup —
-  // staff generate a temp password here and relay it to the customer, mirroring reset-password
-  // for staff users (routes/users.ts).
-  fastify.post<{ Params: { code: string } }>(
+  // Provisions/resets a customer's portal login (routes/customerAuth.ts). No self-signup: the owner
+  // or Super Admin types the password (or leaves it blank for a generated one) and gives it to the
+  // customer, who signs in with their customer code or email. No email is needed.
+  fastify.post<{ Params: { code: string }; Body: { password?: string } }>(
     "/customers/:code/set-password",
     { preHandler: fastify.requireRole("super_admin", "owner") },
     async (request, reply) => {
       const customer = customersRepo.get(request.params.code);
       if (!customer) return reply.code(404).send({ error: "Customer not found" });
-      if (!customer.email) {
-        return reply.code(400).send({ error: "Set the customer's email before provisioning a password" });
-      }
 
-      const tempPassword = generateTempPassword();
-      customersRepo.setPasswordHash(request.params.code, hashPassword(tempPassword));
+      const typed = request.body?.password;
+      const password = typed ? typed : generateTempPassword();
+      const problem = customerPasswordProblem(password);
+      if (problem) return reply.code(400).send({ error: problem });
+
+      customersRepo.setPasswordHash(customer.code, hashPassword(password), encryptCustomerPassword(password));
       auditLogsRepo.record({
         user_id: request.user.sub,
         action: "set_customer_password",
         entity_type: "customer",
-        entity_id: request.params.code,
+        entity_id: customer.code,
+        details: { chosen_by_staff: Boolean(typed) },
       });
-      return { code: request.params.code, temporaryPassword: tempPassword };
+      return { code: customer.code, password, temporaryPassword: password };
+    },
+  );
+
+  // The owner and Super Admin can look a customer's portal password up again, to remind them.
+  // Each look is in the audit log. `password` is null when none is set, or when it was set before
+  // passwords were kept (then `set` is still true: set it again to be able to see it).
+  fastify.get<{ Params: { code: string } }>(
+    "/customers/:code/password",
+    { preHandler: fastify.requireRole("super_admin", "owner") },
+    async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const customer = customersRepo.getWithAuth(request.params.code);
+      if (!customer) return reply.code(404).send({ error: "Customer not found" });
+      const password = decryptCustomerPassword(customer.password_enc);
+      if (customer.password_hash) {
+        auditLogsRepo.record({
+          user_id: request.user.sub,
+          action: "view_customer_password",
+          entity_type: "customer",
+          entity_id: customer.code,
+        });
+      }
+      return { code: customer.code, set: Boolean(customer.password_hash), password };
     },
   );
 

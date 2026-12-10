@@ -40,7 +40,12 @@ export default function CustomersPage() {
   const [phoneMessage, setPhoneMessage] = useState<string | null>(null);
   const [settingPassword, setSettingPassword] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
-  const [temporaryPassword, setTemporaryPassword] = useState<string | null>(null);
+  const [passwordInput, setPasswordInput] = useState("");
+  const [passwordMessage, setPasswordMessage] = useState<string | null>(null);
+  // The customer's current portal password as the owner sees it: undefined until looked up.
+  const [currentPassword, setCurrentPassword] = useState<{ set: boolean; password: string | null } | undefined>(undefined);
+  const [passwordShown, setPasswordShown] = useState(false);
+  const [passwordLoading, setPasswordLoading] = useState(false);
 
   function refreshCustomers(token: string) {
     api.listCustomers(token).then(setCustomers).catch(() => undefined);
@@ -63,7 +68,10 @@ export default function CustomersPage() {
     setEmailError(null);
     setEmailMessage(null);
     setPasswordError(null);
-    setTemporaryPassword(null);
+    setPasswordInput("");
+    setPasswordMessage(null);
+    setCurrentPassword(undefined);
+    setPasswordShown(false);
     setPhoneInput(customer.phone ?? "");
     setPhoneError(null);
     setPhoneMessage(null);
@@ -146,9 +154,11 @@ export default function CustomersPage() {
     setEmailError(null);
     setEmailMessage(null);
     try {
-      const updated = await api.updateCustomer(session.token, selected.code, { ...selected, email: emailInput });
+      const email = emailInput.trim() || null;
+      const updated = await api.updateCustomer(session.token, selected.code, { ...selected, email });
       setSelected(updated);
-      setEmailMessage("Email saved.");
+      refreshCustomers(session.token);
+      setEmailMessage(email ? "Email saved." : "Email removed.");
     } catch (err) {
       setEmailError(err instanceof ApiError ? err.message : "Could not save email");
     }
@@ -190,18 +200,45 @@ export default function CustomersPage() {
     }
   }
 
-  async function handleSetPassword() {
+  async function handleSetPassword(e: React.FormEvent) {
+    e.preventDefault();
     if (!session || !selected) return;
     setPasswordError(null);
-    setTemporaryPassword(null);
+    setPasswordMessage(null);
     setSettingPassword(true);
     try {
-      const result = await api.setCustomerPassword(session.token, selected.code);
-      setTemporaryPassword(result.temporaryPassword);
+      const result = await api.setCustomerPassword(session.token, selected.code, passwordInput || undefined);
+      setCurrentPassword({ set: true, password: result.password });
+      setPasswordShown(true);
+      setPasswordInput("");
+      setPasswordMessage("Password saved. Give the customer their code and this password.");
     } catch (err) {
       setPasswordError(err instanceof ApiError ? err.message : "Could not set password");
     } finally {
       setSettingPassword(false);
+    }
+  }
+
+  async function handleTogglePassword() {
+    if (!session || !selected) return;
+    if (passwordShown) {
+      setPasswordShown(false);
+      return;
+    }
+    if (currentPassword) {
+      setPasswordShown(true);
+      return;
+    }
+    setPasswordError(null);
+    setPasswordLoading(true);
+    try {
+      const result = await api.getCustomerPassword(session.token, selected.code);
+      setCurrentPassword({ set: result.set, password: result.password });
+      setPasswordShown(true);
+    } catch (err) {
+      setPasswordError(err instanceof ApiError ? err.message : "Could not look up the password");
+    } finally {
+      setPasswordLoading(false);
     }
   }
 
@@ -391,37 +428,76 @@ export default function CustomersPage() {
 
               {(session.role === "super_admin" || session.role === "owner") && (
                 <div className="rounded-lg border border-border p-3 ">
-                  <h3 className="mb-2 text-sm font-medium">Customer Login</h3>
+                  <h3 className="mb-1 text-sm font-medium">Customer Login</h3>
+                  <p className="mb-3 text-xs text-fg-muted">
+                    The customer signs in at <span className="font-mono">/customer/login</span> with their customer code{" "}
+                    <span className="font-mono font-medium text-fg">{selected.code}</span>
+                    {selected.email ? " or their email" : ""} and the password set here.
+                  </p>
+
+                  <label className="mb-1 block text-xs font-medium text-fg-muted">Current password</label>
+                  <div className="mb-3 flex items-center gap-2">
+                    <span className="flex-1 rounded-lg border border-border bg-bg-elevated px-3 py-1.5 font-mono text-sm">
+                      {!passwordShown
+                        ? "••••••••"
+                        : currentPassword?.password
+                          ? currentPassword.password
+                          : currentPassword?.set
+                            ? "Set before passwords were kept. Set it again to see it."
+                            : "No password yet"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleTogglePassword}
+                      disabled={passwordLoading}
+                      className="rounded-lg border border-border px-3 py-1.5 text-sm disabled:opacity-50"
+                    >
+                      {passwordLoading ? "..." : passwordShown ? "Hide" : "Show"}
+                    </button>
+                    {passwordShown && currentPassword?.password && (
+                      <button
+                        type="button"
+                        onClick={() => navigator.clipboard?.writeText(currentPassword.password ?? "")}
+                        className="rounded-lg border border-border px-3 py-1.5 text-sm"
+                      >
+                        Copy
+                      </button>
+                    )}
+                  </div>
+
+                  <form onSubmit={handleSetPassword} className="mb-3 flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="New password (blank = make one up)"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="flex-1 rounded-lg border border-border px-3 py-1.5 font-mono text-sm  bg-bg-elevated"
+                      value={passwordInput}
+                      onChange={(e) => setPasswordInput(e.target.value)}
+                    />
+                    <button
+                      disabled={settingPassword}
+                      className="rounded-lg bg-primary px-3 py-1.5 text-sm text-white disabled:opacity-50"
+                    >
+                      {settingPassword ? "Saving..." : "Set password"}
+                    </button>
+                  </form>
+                  {passwordError && <p className="mb-2 text-sm text-error">{passwordError}</p>}
+                  {passwordMessage && <p className="mb-2 text-sm text-success">{passwordMessage}</p>}
+
+                  <label className="mb-1 block text-xs font-medium text-fg-muted">Email (optional, also for Google sign-in)</label>
                   <form onSubmit={handleSaveEmail} className="mb-2 flex gap-2">
                     <input
                       type="email"
-                      placeholder="Email"
+                      placeholder="Email (optional)"
                       className="flex-1 rounded-lg border border-border px-3 py-1.5 text-sm  bg-bg-elevated"
                       value={emailInput}
                       onChange={(e) => setEmailInput(e.target.value)}
-                      required
                     />
                     <button className="rounded-lg bg-primary px-3 py-1.5 text-sm text-white">Save</button>
                   </form>
                   {emailError && <p className="mb-2 text-sm text-error">{emailError}</p>}
                   {emailMessage && <p className="mb-2 text-sm text-success">{emailMessage}</p>}
-
-                  <button
-                    type="button"
-                    onClick={handleSetPassword}
-                    disabled={settingPassword || !selected.email}
-                    title={!selected.email ? "Save an email first" : undefined}
-                    className="rounded-lg border border-border px-3 py-1.5 text-sm disabled:opacity-50"
-                  >
-                    {settingPassword ? "Setting..." : "Set/reset password"}
-                  </button>
-                  {passwordError && <p className="mt-2 text-sm text-error">{passwordError}</p>}
-                  {temporaryPassword && (
-                    <p className="mt-2 text-sm text-success">
-                      Temporary password: <span className="font-mono font-medium">{temporaryPassword}</span> — relay
-                      this to the customer, it won&apos;t be shown again.
-                    </p>
-                  )}
                 </div>
               )}
 

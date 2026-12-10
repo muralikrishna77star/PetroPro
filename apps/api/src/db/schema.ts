@@ -431,6 +431,8 @@ export function applySchema(db: DatabaseSync): void {
   ensureColumn(db, "users", "active", "INTEGER NOT NULL DEFAULT 1");
   ensureColumn(db, "customers", "email", "TEXT");
   ensureColumn(db, "customers", "password_hash", "TEXT");
+  // The station-set portal password, encrypted, so the owner can look it up (services/customerPasswords.ts).
+  ensureColumn(db, "customers", "password_enc", "TEXT");
   ensureColumn(db, "customers", "google_sub", "TEXT");
   // Existing imported accounts keep legacy statements; new accounts opt into modern by default.
   ensureColumn(db, "customers", "report_style", "TEXT NOT NULL DEFAULT 'legacy' CHECK (report_style IN ('legacy', 'modern'))");

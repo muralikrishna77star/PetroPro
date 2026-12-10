@@ -580,12 +580,18 @@ export const api = {
   setCustomerReportStyle: (token: string, code: string, report_style: "legacy" | "modern") =>
     request<Customer>(`/customers/${code}/report-style`, { method: "PUT", token, body: { report_style } }),
 
-  setCustomerPassword: (token: string, code: string) =>
-    request<{ code: string; temporaryPassword: string }>(`/customers/${code}/set-password`, {
+  /** Sets a customer's portal password: the one typed, or a generated one when left blank. */
+  setCustomerPassword: (token: string, code: string, password?: string) =>
+    request<{ code: string; password: string }>(`/customers/${code}/set-password`, {
       method: "POST",
       token,
-      body: {},
+      body: password ? { password } : {},
     }),
+
+  /** The customer's portal password, for the owner or Super Admin to look up (each look is audited).
+   *  `password` is null when none is set, or it was set before passwords were kept. */
+  getCustomerPassword: (token: string, code: string) =>
+    request<{ code: string; set: boolean; password: string | null }>(`/customers/${code}/password`, { token }),
 
   setOpeningBalance: (token: string, code: string, body: { op_date: string; op_balance: number }) =>
     request(`/customers/${code}/opening-balance`, { method: "POST", token, body }),
@@ -953,8 +959,9 @@ export const customerApi = {
   getReport: (token: string, from: string, to: string) =>
     request<CustomerReport>(`/customer/reports?${new URLSearchParams({ from, to })}`, { token }),
 
-  login: (email: string, password: string) =>
-    request<CustomerLoginResponse>("/customer/auth/login", { method: "POST", body: { email, password } }),
+  /** `login` is the customer code or the email the station registered. */
+  login: (login: string, password: string) =>
+    request<CustomerLoginResponse>("/customer/auth/login", { method: "POST", body: { login, password } }),
 
   /** The signed-in customer's own vehicles, for the Purchase Order screen. */
   listVehicles: (token: string) => request<{ vehicle_no: string }[]>("/customer/vehicles", { token }),
