@@ -14,16 +14,30 @@ export interface Customer {
   gst_no: string | null;
   email: string | null;
   report_style: "legacy" | "modern";
+  /** 'fleet': a Fleet Card customer (services/fleetCards.ts), never billed on Credit. */
+  customer_type: "credit" | "fleet";
+  /** Fleet customers: days a Fleet Card bill may stay unpaid before new Fleet Card sales stop. */
+  repay_days: number | null;
 }
 
 export type CustomerWithAuth = Customer & { password_hash: string | null; password_enc: string | null; google_sub: string | null };
 
-export type CustomerInput = Omit<Customer, "due_amount" | "report_style"> & { due_amount?: number };
+export type CustomerInput = Omit<Customer, "due_amount" | "report_style" | "customer_type" | "repay_days"> & {
+  due_amount?: number;
+  customer_type?: "credit" | "fleet";
+  repay_days?: number | null;
+};
 
 /** Explicit column list (never `SELECT *`) so `password_hash` never rides along on a plain
  *  `get()`/`list()` and leaks into a JSON response the way `usersRepo` guards against too. */
 const CUSTOMER_COLUMNS =
-  "code, joined_on, name, address, print_name, phone, due_amount, credit_limit, service_charge, tin_no, gst_no, email, report_style";
+  "code, joined_on, name, address, print_name, phone, due_amount, credit_limit, service_charge, tin_no, gst_no, email, report_style, customer_type, repay_days";
+
+function repayDays(value: number | null | undefined): number | null {
+  if (value === null || value === undefined || String(value).trim() === "") return null;
+  const n = Math.floor(Number(value));
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
 
 export const customersRepo = {
   list(): Customer[] {
@@ -68,8 +82,8 @@ export const customersRepo = {
     db.prepare(
       `INSERT INTO customers (
         code, joined_on, name, address, print_name, phone, due_amount, credit_limit,
-        service_charge, tin_no, gst_no, email, report_style
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'modern')`,
+        service_charge, tin_no, gst_no, email, report_style, customer_type, repay_days
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'modern', ?, ?)`,
     ).run(
       input.code,
       input.joined_on ?? null,
@@ -83,11 +97,19 @@ export const customersRepo = {
       input.tin_no ?? null,
       input.gst_no ?? null,
       input.email?.trim() || null,
+      input.customer_type === "fleet" ? "fleet" : "credit",
+      repayDays(input.repay_days),
     );
     return customersRepo.get(input.code) as Customer;
   },
 
+  /** Type and repay days keep their current values when the input leaves them out. */
   update(code: string, input: Omit<CustomerInput, "code">): Customer | undefined {
+    const current = customersRepo.get(code);
+    if (!current) return undefined;
+    const type = input.customer_type === undefined ? current.customer_type : input.customer_type === "fleet" ? "fleet" : "credit";
+    const days = input.repay_days === undefined ? current.repay_days : repayDays(input.repay_days);
+    db.prepare("UPDATE customers SET customer_type = ?, repay_days = ? WHERE code = ?").run(type, days, code);
     db.prepare(
       `UPDATE customers SET
         joined_on = ?, name = ?, address = ?, print_name = ?, phone = ?, credit_limit = ?,

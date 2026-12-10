@@ -19,7 +19,7 @@ import { tenantsRepo } from "../repositories/tenants.js";
  * document, split at `header_end`, with the heading printed after each bill for the next one.
  */
 
-const PAYMENT_HEADINGS: Record<string, string> = { cash: "CASH SALES", credit: "CREDIT SALES", upi: "UPI SALES", card: "CARD SALES" };
+const PAYMENT_HEADINGS: Record<string, string> = { cash: "CASH SALES", credit: "CREDIT SALES", upi: "UPI SALES", card: "CARD SALES", fleet_card: "FLEET CARD SALES" };
 
 export function wrapText(text: string, width: number): string[] {
   const out: string[] = [];
@@ -249,8 +249,8 @@ export function buildBillReceipt(
   }
   rule();
 
-  // Petbill prints the customer on credit bills only.
-  if (settings.show_customer && bill.payment_type === "credit" && names.customerName) {
+  // Petbill prints the customer on credit bills only; Fleet Card bills are on account too.
+  if (settings.show_customer && (bill.payment_type === "credit" || bill.payment_type === "fleet_card") && names.customerName) {
     for (const row of wrapText(names.customerName, width)) text(row);
   }
   const vehicle = settings.show_vehicle && bill.vehicle_no ? `VNO:${bill.vehicle_no}` : "";
