@@ -264,9 +264,9 @@ export default function PumpReadingEntryPage() {
           {nozzle && (
             <>
               <div className="rounded-lg bg-card-hover px-3 py-2 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-fg-muted">Nozzle {nozzle.nozzle_no}</span>
-                  <span className="font-medium">
+                <div className="flex justify-between gap-3">
+                  <span className="shrink-0 text-fg-muted">Nozzle {nozzle.nozzle_no}</span>
+                  <span className="text-right font-medium">
                     {nozzle.item_name} @ {money(nozzle.rate)}/L
                   </span>
                 </div>

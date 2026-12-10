@@ -63,7 +63,7 @@ export default function ProductGuidePage() {
         <section aria-labelledby="day" className="mb-12 print:[break-inside:avoid]">
           <h2 id="day" className="mb-2 font-heading text-2xl font-bold">A day at the station</h2>
           <p className="mb-6 max-w-3xl text-slate-600">The usual order of things. Click a step to read how it&apos;s done.</p>
-          <ol className="grid gap-3 sm:grid-cols-5">
+          <ol className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {DAY_FLOW.map((s, i) => (
               <li key={s.title}>
                 <a
