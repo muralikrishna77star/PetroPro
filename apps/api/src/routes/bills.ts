@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { billsRepo } from "../repositories/bills.js";
+import { SALE_TYPES } from "../repositories/saleTypes.js";
 import {
   settlePendingTransaction,
   createWalkInBill,
@@ -128,10 +129,13 @@ export default async function billRoutes(fastify: FastifyInstance) {
       if (!paymentType || !lines?.length) {
         return reply.code(400).send({ error: "paymentType and at least one line are required" });
       }
+      if (!(SALE_TYPES as string[]).includes(paymentType)) {
+        return reply.code(400).send({ error: `Unknown payment type: ${paymentType}` });
+      }
       // A field_operator settles their own pump-side sale directly, but can't extend credit —
       // that requires the customer verification the cashier/billing screen does.
-      if (paymentType === "credit" && request.user.role === "field_operator") {
-        return reply.code(403).send({ error: "Field operators cannot create credit sales" });
+      if ((paymentType === "credit" || paymentType === "daily_credit") && request.user.role === "field_operator") {
+        return reply.code(403).send({ error: "Field operators cannot create credit or Daily Credit sales" });
       }
       try {
         const result = createWalkInBill({
@@ -162,6 +166,9 @@ export default async function billRoutes(fastify: FastifyInstance) {
       const { pendingId, paymentType, extraLines } = request.body ?? {};
       if (!pendingId || !paymentType) {
         return reply.code(400).send({ error: "pendingId and paymentType are required" });
+      }
+      if (!(SALE_TYPES as string[]).includes(paymentType)) {
+        return reply.code(400).send({ error: `Unknown payment type: ${paymentType}` });
       }
       try {
         const result = settlePendingTransaction({

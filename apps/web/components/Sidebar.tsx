@@ -54,6 +54,7 @@ const NAV_GROUPS: NavGroup[] = [
     icon: Receipt,
     items: [
       { href: "/billing", label: "Billing", roles: ["super_admin", "owner", "operator"] },
+      { href: "/daily-credit", label: "Daily Credit", roles: ["super_admin", "owner", "operator"] },
       { href: "/cashier", label: "Cashier Queue", roles: ["super_admin", "owner", "operator"] },
       { href: "/attendant", label: "Attendant", roles: ["field_operator"] },
       { href: "/pump-readings/new", label: "Pump & Dip Reading", roles: ["super_admin", "owner", "operator", "field_operator"] },

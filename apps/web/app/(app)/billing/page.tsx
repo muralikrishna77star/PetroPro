@@ -7,6 +7,7 @@ import {
   ApiError,
   type Bill,
   type Customer,
+  type DailyCreditStatus,
   type Item,
   type Order,
   type OrderLine,
@@ -16,6 +17,7 @@ import {
   type Vehicle,
 } from "@/lib/api";
 import { vehicleKey } from "@/lib/vehicles";
+import { saleTypeLabel } from "@/lib/saleTypes";
 import { billSeriesName, shownBillNo } from "@/lib/billNumber";
 import { useRequireSession } from "@/lib/useSession";
 import { BillPrintActions } from "@/components/BillPrintActions";
@@ -28,14 +30,24 @@ import { SendInvoiceButton } from "@/components/SendInvoiceButton";
 import { deleteDraft, listDrafts, saveDraft, type BillingDraft, type BillingDraftLine } from "@/lib/billingDrafts";
 import { queueBill, getQueuedBills, flushBillQueue } from "@/lib/offlineQueue";
 
-type PaymentType = "cash" | "upi" | "card" | "credit";
+type PaymentType = "cash" | "daily_credit" | "upi" | "card" | "credit";
 
-const PAYMENT_TYPE_LABELS: Record<PaymentType, string> = {
+/** The Sale Type buttons. Daily Credit isn't one: it's a sub type picked under Cash. */
+type MainSaleType = "cash" | "credit" | "card" | "upi";
+
+const PAYMENT_TYPE_LABELS: Record<MainSaleType, string> = {
   cash: "Cash",
   upi: "UPI",
   card: "Card",
   credit: "Credit",
 };
+
+/** Credit and Daily Credit bills go on a customer's account, so they need a customer. */
+const isAccountSale = (type: PaymentType) => type === "credit" || type === "daily_credit";
+/** The customers each takes: Daily Creditors only on Daily Credit, never on Credit. */
+const categoryFor = (type: PaymentType) => (type === "daily_credit" ? "daily" : "credit");
+/** Which Sale Type button is lit: Daily Credit sits under Cash. */
+const mainTypeOf = (type: PaymentType): MainSaleType => (type === "daily_credit" ? "cash" : type);
 
 const QTY_DECIMALS = 3;
 
@@ -104,6 +116,8 @@ export default function BillingPage() {
   const [businessDate, setBusinessDate] = useState<string | null>(null);
 
   const [offlineModeAllowed, setOfflineModeAllowed] = useState(false);
+  // A Daily Creditor's position for this bill: owed, limit, open bills (services/dailyCredit.ts).
+  const [dailyStatus, setDailyStatus] = useState<DailyCreditStatus | null>(null);
   const [queuedBillCount, setQueuedBillCount] = useState(0);
   const [syncingBills, setSyncingBills] = useState(false);
 
@@ -211,9 +225,10 @@ export default function BillingPage() {
 
   // Credit bills require a known customer — look theirs up (due/credit-limit) as soon as the
   // code matches one on file, mirroring BILLEN.BAK's "Credit Limit: Rs. X" on-screen display.
+  // Daily Credit bills the same, with Daily Creditors only.
   useEffect(() => {
     const known =
-      session && paymentType === "credit" && customerCode
+      session && isAccountSale(paymentType) && customerCode
         ? customers.find((c) => c.code.toUpperCase() === customerCode.trim().toUpperCase())
         : undefined;
 
@@ -225,6 +240,12 @@ export default function BillingPage() {
       return;
     }
     api.getCustomer(session.token, known.code).then(setCustomerInfo).catch(() => setCustomerInfo(null));
+    if (paymentType !== "credit") {
+      // Purchase orders are credit-only.
+      setPendingOrders([]);
+      setSelectedOrderNo(null);
+      return;
+    }
     api
       .listCustomerOrders(session.token, known.code)
       .then(setPendingOrders)
@@ -235,7 +256,7 @@ export default function BillingPage() {
   // customer's own vehicles once one is chosen — whose vehicle it is, and "Did you mean" for a
   // number not on file. Vehicle entered first fills in its owner as the Credit customer, and a
   // Credit customer with just one vehicle gets it filled in.
-  const creditCustomerCode = paymentType === "credit" ? customerCode.trim().toUpperCase() : "";
+  const creditCustomerCode = isAccountSale(paymentType) ? customerCode.trim().toUpperCase() : "";
   const knownCreditCustomer = creditCustomerCode && customers.some((c) => c.code === creditCustomerCode) ? creditCustomerCode : "";
   useEffect(() => {
     if (!session) return;
@@ -252,7 +273,12 @@ export default function BillingPage() {
         if (seq !== vehicleLookupSeq.current) return;
         setVehicleMatches(found.vehicles);
         setVehicleOnFileFor({ typed, match: lookup.match, similar: lookup.similar });
-        if (lookup.match?.customer_code && paymentType === "credit" && !customerCode.trim()) {
+        if (
+          lookup.match?.customer_code &&
+          isAccountSale(paymentType) &&
+          !customerCode.trim() &&
+          ownerFits(lookup.match.customer_code, paymentType)
+        ) {
           setCustomerCode(lookup.match.customer_code);
         }
         if (!typed && knownCreditCustomer && found.total === 1) setVehicleNo(found.vehicles[0].vehicle_no);
@@ -265,19 +291,31 @@ export default function BillingPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session, vehicleNo, knownCreditCustomer]);
 
+  /** Whether this customer may be billed on this sale type: Daily Creditors on Daily Credit only. */
+  function ownerFits(code: string, type: PaymentType): boolean {
+    const customer = customers.find((c) => c.code === code);
+    return (customer?.customer_category ?? "credit") === categoryFor(type);
+  }
+
   function selectPaymentType(next: PaymentType) {
+    const previous = paymentType;
     setPaymentType(next);
     setUpiConfirmed(false);
     if (next !== "credit") {
-      setCustomerCode("");
-      setCustomerInfo(null);
       setOrderNo("");
       // Purchase orders are credit-only, so their lines go with the credit sale type.
       dropOrderLines();
-    } else if (!customerCode.trim()) {
-      // Vehicle entered before switching to Credit: its owner becomes the customer.
+    }
+    if (!isAccountSale(next) || next !== previous) {
+      // Credit customers and Daily Creditors never mix, so the customer goes with the sale type.
+      setCustomerCode("");
+      setCustomerInfo(null);
+      setDailyStatus(null);
+    }
+    if (isAccountSale(next) && (next !== previous || !customerCode.trim())) {
+      // Vehicle entered before choosing Credit or Daily Credit: its owner becomes the customer.
       const owner = vehicleOnFileFor.typed === vehicleNo.trim() ? vehicleOnFileFor.match?.customer_code : undefined;
-      if (owner) setCustomerCode(owner);
+      if (owner && ownerFits(owner, next)) setCustomerCode(owner);
     }
   }
 
@@ -428,6 +466,32 @@ export default function BillingPage() {
   }
 
   const grandTotal = lines.reduce((sum, l) => sum + rateFor(l.item_code) * l.qty, 0);
+
+  // A Daily Creditor's position for this bill, checked again by the server when it's saved.
+  // Asked again as the bill's total changes.
+  const dailyCustomerCode =
+    paymentType === "daily_credit"
+      ? customers.find((c) => c.code === customerCode.trim().toUpperCase() && c.customer_category === "daily")?.code ?? ""
+      : "";
+  const dailyAmount = Math.round(grandTotal * 100) / 100;
+  useEffect(() => {
+    if (!session || !dailyCustomerCode) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- resetting derived UI state when there's no Daily Creditor
+      setDailyStatus(null);
+      return;
+    }
+    let current = true;
+    const timer = setTimeout(() => {
+      api
+        .getDailyCreditStatus(session.token, dailyCustomerCode, dailyAmount)
+        .then((status) => current && setDailyStatus(status))
+        .catch(() => current && setDailyStatus(null));
+    }, 250);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [session, dailyCustomerCode, dailyAmount]);
   const selectedOrder =
     paymentType === "credit" ? pendingOrders.find((o) => o.order_no === selectedOrderNo) : undefined;
   // A purchase order the customer placed without "allow other items": only its own lines can be billed.
@@ -451,6 +515,7 @@ export default function BillingPage() {
     overServedLineIds.size === 0 &&
     (!strictOrder || lines.every((l) => l.orderLineId !== undefined)) &&
     (paymentType !== "credit" || (customerCode.trim().length > 0 && vehicleNo.trim().length > 0)) &&
+    (paymentType !== "daily_credit" || (dailyStatus !== null && !dailyStatus.blocked)) &&
     (paymentType !== "upi" || upiConfirmed);
   const selectedItemName = items.find((i) => i.code === lineItemCode)?.name ?? "";
   const customerNameFor = (code: string) => customers.find((c) => c.code === code)?.name ?? "";
@@ -486,7 +551,7 @@ export default function BillingPage() {
     try {
       const result = await api.createWalkInBill(session.token, {
         paymentType,
-        customerCode: paymentType === "credit" ? customerCode : undefined,
+        customerCode: isAccountSale(paymentType) ? customerCode : undefined,
         vehicleNo: vehicleNo || undefined,
         orderNo: paymentType === "credit" && orderNo ? orderNo : undefined,
         fulfillOrderNo: selectedOrder?.order_no,
@@ -495,7 +560,7 @@ export default function BillingPage() {
       });
       setInvoice(result);
       setPrintOnSave(autoPrint);
-      setInvoiceCustomer(paymentType === "credit" ? customerInfo : null);
+      setInvoiceCustomer(isAccountSale(paymentType) ? customerInfo : null);
       resetForm();
       refreshRecentBills();
     } catch (err) {
@@ -507,7 +572,7 @@ export default function BillingPage() {
         await queueBill({
           clientRef: crypto.randomUUID(),
           paymentType,
-          customerCode: paymentType === "credit" ? customerCode : undefined,
+          customerCode: isAccountSale(paymentType) ? customerCode : undefined,
           vehicleNo: vehicleNo || undefined,
           orderNo: paymentType === "credit" && orderNo ? orderNo : undefined,
           fulfillOrderNo: selectedOrder?.order_no,
@@ -645,12 +710,14 @@ export default function BillingPage() {
           <div>
             <SectionLabel>Sale Type</SectionLabel>
             <div className="flex gap-1 rounded-lg border border-border p-1 ">
-              {(["cash", "credit", "card", "upi"] as PaymentType[]).map((type) => (
+              {(["cash", "credit", "card", "upi"] as MainSaleType[]).map((type) => (
                 <button
                   key={type}
-                  onClick={() => selectPaymentType(type)}
+                  onClick={() => {
+                    if (mainTypeOf(paymentType) !== type) selectPaymentType(type);
+                  }}
                   className={`flex-1 rounded-md py-1.5 text-sm font-medium transition-colors ${
-                    paymentType === type
+                    mainTypeOf(paymentType) === type
                       ? "bg-primary text-white"
                       : "text-fg-muted hover:bg-card-hover dark:text-zinc-400 "
                   }`}
@@ -659,6 +726,28 @@ export default function BillingPage() {
                 </button>
               ))}
             </div>
+
+            {mainTypeOf(paymentType) === "cash" && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                <span className="text-xs font-medium text-fg-muted">Cash type</span>
+                <div className="flex gap-1 rounded-lg border border-border p-0.5">
+                  {(["cash", "daily_credit"] as PaymentType[]).map((type) => (
+                    <button
+                      key={type}
+                      onClick={() => selectPaymentType(type)}
+                      className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                        paymentType === type ? "bg-primary text-white" : "text-fg-muted hover:bg-card-hover"
+                      }`}
+                    >
+                      {type === "cash" ? "Cash" : "Daily Credit"}
+                    </button>
+                  ))}
+                </div>
+                {paymentType === "daily_credit" && (
+                  <span className="text-xs text-fg-muted">Cash bill number, on the Daily Creditor&apos;s account</span>
+                )}
+              </div>
+            )}
 
             {paymentType === "upi" && (
               <PaymentQrPanel
@@ -683,14 +772,16 @@ export default function BillingPage() {
                   className="uppercase"
                 />
               </div>
-              {paymentType === "credit" && (
+              {isAccountSale(paymentType) && (
                 <div className="flex-1">
                   <Combobox
-                    options={customers.map((c) => ({ value: c.code, label: `${c.code} — ${c.name}` }))}
+                    options={customers
+                      .filter((c) => (c.customer_category ?? "credit") === categoryFor(paymentType))
+                      .map((c) => ({ value: c.code, label: `${c.code} — ${c.name}` }))}
                     value={customerCode}
                     onChange={handleCustomerChange}
-                    placeholder="Customer code"
-                    aria-label="Customer code"
+                    placeholder={paymentType === "daily_credit" ? "Daily Creditor code" : "Customer code"}
+                    aria-label={paymentType === "daily_credit" ? "Daily Creditor code" : "Customer code"}
                     className="uppercase"
                   />
                 </div>
@@ -703,7 +794,7 @@ export default function BillingPage() {
                 <span className="font-medium text-fg">
                   {vehicleOnFile.customer_code} {customerNameFor(vehicleOnFile.customer_code)}
                 </span>
-                {paymentType === "credit" &&
+                {isAccountSale(paymentType) &&
                   customerCode.trim() &&
                   customerCode.trim().toUpperCase() !== vehicleOnFile.customer_code && (
                     <span className="text-warning"> — not the customer on this bill</span>
@@ -729,7 +820,7 @@ export default function BillingPage() {
                 ) : (
                   <span className="text-fg-muted">
                     New vehicle {vehicleKey(vehicleNo)} — it will be added to the vehicle master
-                    {paymentType === "credit" && customerCode.trim() ? ` under ${customerCode.trim().toUpperCase()}` : ""}.
+                    {isAccountSale(paymentType) && customerCode.trim() ? ` under ${customerCode.trim().toUpperCase()}` : ""}.
                   </span>
                 )}
               </div>
@@ -759,6 +850,26 @@ export default function BillingPage() {
                 >
                   ₹{customerInfo.credit_limit.toFixed(2)}
                 </span>
+              </div>
+            )}
+
+            {paymentType === "daily_credit" && customerCode.trim() && !dailyCustomerCode && (
+              <p className="mt-2 text-sm text-warning">
+                {customerCode.trim().toUpperCase()} isn&apos;t a Daily Creditor. Mark them as one in Customers first.
+              </p>
+            )}
+            {paymentType === "daily_credit" && dailyStatus && (
+              <div className="mt-3 rounded-lg bg-bg-elevated px-3 py-2 text-sm">
+                <span className="font-medium">{dailyStatus.name}</span> — owes ₹{dailyStatus.due_amount.toFixed(2)}
+                {dailyStatus.limit > 0 && <> · limit ₹{dailyStatus.limit.toFixed(2)}</>}
+                {dailyStatus.open_bills > 0 && (
+                  <span className="block text-xs text-fg-muted">
+                    {dailyStatus.open_bills} open bill{dailyStatus.open_bills === 1 ? "" : "s"}
+                    {dailyStatus.oldest_open &&
+                      `; oldest #${dailyStatus.oldest_open.bill_number ?? dailyStatus.oldest_open.bill_no} of ${dailyStatus.oldest_open.date} (₹${dailyStatus.oldest_open.balance.toFixed(2)} due)`}
+                  </span>
+                )}
+                {dailyStatus.blocked && <span className="block font-medium text-error">{dailyStatus.blocked}</span>}
               </div>
             )}
           </div>
@@ -1257,7 +1368,7 @@ function DraftsQueueTable({
           {drafts.map((draft) => (
             <tr key={draft.id} className="border-b border-border">
               <td className="py-2 pr-4 text-fg-muted">{draft.savedAt.slice(0, 16).replace("T", " ")}</td>
-              <td className="py-2 pr-4 capitalize">{draft.paymentType}</td>
+              <td className="py-2 pr-4">{saleTypeLabel(draft.paymentType)}</td>
               <td className="py-2 pr-4">{draft.customerCode || draft.vehicleNo || "—"}</td>
               <td className="py-2 pr-4">{draft.lines.length}</td>
               <td className="py-2 pr-4">₹{totalFor(draft).toFixed(2)}</td>
@@ -1299,7 +1410,7 @@ function LastCompletedTable({ bills }: { bills: Bill[] }) {
             <tr key={b.bill_no} className="border-b border-border">
               <td className="py-2 pr-4 font-mono">#{shownBillNo(b)}</td>
               <td className="py-2 pr-4 text-fg-muted">{b.bill_date.slice(11, 16)}</td>
-              <td className="py-2 pr-4 capitalize">{b.payment_type}</td>
+              <td className="py-2 pr-4">{saleTypeLabel(b.payment_type)}</td>
               <td className="py-2 pr-4">₹{b.grand_total.toFixed(2)}</td>
             </tr>
           ))}
@@ -1333,7 +1444,7 @@ function RecentBillsTable({ bills }: { bills: Bill[] }) {
             <tr key={b.bill_no} className="border-b border-border">
               <td className="py-2 pr-4 font-mono">#{shownBillNo(b)}</td>
               <td className="py-2 pr-4 text-fg-muted">{b.bill_date}</td>
-              <td className="py-2 pr-4 capitalize">{b.payment_type}</td>
+              <td className="py-2 pr-4">{saleTypeLabel(b.payment_type)}</td>
               <td className="py-2 pr-4">{billLabel(b)}</td>
               <td className="py-2 pr-4 text-fg-muted">{b.order_no ?? "—"}</td>
               <td className="py-2 pr-4">₹{b.grand_total.toFixed(2)}</td>

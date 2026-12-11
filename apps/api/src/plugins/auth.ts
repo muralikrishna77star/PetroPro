@@ -70,6 +70,7 @@ export const BILLING_ONLY_ROUTES = new Set([
   "GET /vehicles/lookup",
   "GET /customers",
   "GET /customers/:code",
+  "GET /customers/:code/daily-credit",
   "GET /orders",
   "GET /settings",
   "GET /tenant",

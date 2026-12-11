@@ -13,6 +13,8 @@ erDiagram
     CUSTOMERS ||--o{ VEHICLES : owns
     CUSTOMERS ||--o{ BILLS : "billed to"
     CUSTOMERS ||--o{ RECEIPTS : pays
+    RECEIPTS ||--o{ DAILY_CREDIT_SETTLEMENTS : settles
+    BILLS ||--o{ DAILY_CREDIT_SETTLEMENTS : "paid off by"
     CUSTOMERS ||--o{ OPENING_BALANCES : "starts with"
     CUSTOMERS ||--o{ LEDGER_ENTRIES : "accrues"
 
@@ -49,6 +51,7 @@ erDiagram
         number credit_limit
         number service_charge
         string gst_no
+        string customer_category "credit | daily (Daily Creditor)"
     }
     VEHICLES {
         string vehicle_no PK

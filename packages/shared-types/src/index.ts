@@ -385,6 +385,78 @@ export interface Customer {
   gst_no: string | null;
   email: string | null;
   report_style: "legacy" | "modern";
+  /** 'daily': a Daily Creditor, billed only as Cash → Daily Credit and settled bill by bill.
+   *  'credit': an ordinary credit customer. The two never mix. */
+  customer_category: "credit" | "daily";
+}
+
+/** A Daily Creditor's position, as Billing shows it before a Daily Credit sale. */
+export interface DailyCreditStatus {
+  code: string;
+  name: string;
+  is_daily_creditor: boolean;
+  due_amount: number;
+  limit: number;
+  open_bills: number;
+  oldest_open: { bill_no: number; bill_number: number | null; date: string; balance: number } | null;
+  blocked: string | null;
+}
+
+/** A Daily Credit bill with something still due. */
+export interface OpenDailyBill {
+  bill_no: number;
+  bill_number: number | null;
+  bill_series: string | null;
+  bill_date: string;
+  vehicle_no: string | null;
+  total: number;
+  settled: number;
+  balance: number;
+}
+
+export interface DailyCreditorSummary {
+  code: string;
+  name: string;
+  phone: string | null;
+  credit_limit: number;
+  due_amount: number;
+  open_bills: number;
+  outstanding: number;
+  oldest_open_date: string | null;
+}
+
+export interface SettlementAllocation {
+  bill_no: number;
+  bill_number: number | null;
+  bill_date: string;
+  balance_before: number;
+  amount: number;
+  balance_after: number;
+}
+
+/** How a Daily Creditor's payment settles their open bills. */
+export interface SettlementPlan {
+  amount: number;
+  allocations: SettlementAllocation[];
+  unallocated: number;
+  due_before: number;
+  due_after: number;
+}
+
+export interface DailyCreditPayment {
+  rec_no: number;
+  rec_date: string;
+  amount: number;
+  mode: string;
+  cashier_id: string | null;
+  allocations: { bill_no: number; bill_number: number | null; amount: number }[];
+}
+
+/** One Daily Creditor's account: open bills, oldest first, and payments, newest first. */
+export interface DailyCreditAccount {
+  customer: Customer;
+  open_bills: OpenDailyBill[];
+  payments: DailyCreditPayment[];
 }
 
 /** A customer's own order-placement login (apps/api's routes/customerAuth.ts) — a separate
@@ -686,9 +758,9 @@ export interface GstSummaryRow {
  *  (petrol and diesel, which are outside GST) and `all` takes every line. */
 export type TaxRateFilter = "taxable" | "all" | number;
 
-/** How a bill was paid (bills.payment_type), as the reports' Sale type filter offers it. Card and
- *  UPI bills are numbered in the Cash series. */
-export type SaleType = "cash" | "credit" | "card" | "upi";
+/** How a bill was paid (bills.payment_type), as the reports' Sale type filter offers it. Card, UPI
+ *  and Daily Credit (a sub type of Cash, for Daily Creditors) bills are numbered in the Cash series. */
+export type SaleType = "cash" | "daily_credit" | "credit" | "card" | "upi";
 
 /** CGST/SGST figures every tax report row carries. */
 export interface TaxFigures {

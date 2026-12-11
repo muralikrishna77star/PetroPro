@@ -1,6 +1,8 @@
 import ExcelJS from "exceljs";
 import { tenantsRepo } from "../repositories/tenants.js";
 import { dailyMis } from "./dailyMis.js";
+import type { SaleType } from "@petropro/shared-types";
+import { SALE_TYPE_LABELS } from "../repositories/saleTypes.js";
 
 const MONEY = '"₹"#,##0.00';
 const QTY = "#,##0.00";
@@ -132,7 +134,7 @@ export async function dailyMisWorkbook(date: string, shift: string | null): Prom
       ...mis.sales.items.map((s) => [s.item_name, s.qty, s.amount, s.bills]),
       [],
       ["Payment", null, null, null],
-      ...mis.sales.payments.map((p) => [p.payment_type.toUpperCase(), null, p.amount, p.bills]),
+      ...mis.sales.payments.map((p) => [(SALE_TYPE_LABELS[p.payment_type as SaleType] ?? p.payment_type).toUpperCase(), null, p.amount, p.bills]),
     ],
   );
 

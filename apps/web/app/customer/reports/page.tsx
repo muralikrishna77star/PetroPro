@@ -12,6 +12,7 @@ import { Card } from "@/components/Card";
 import { DesignSwitcher } from "@/components/DesignSwitcher";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { saleTypeLabel } from "@/lib/saleTypes";
 
 const money = (amount: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(amount);
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
@@ -62,7 +63,7 @@ export default function CustomerReportsPage() {
       ["PetroPro", report.customer.name, report.from, report.to],
       ...(tab === "purchases" ? [
         ["Date", "Bill", "Vehicle", "Payment type", "Amount"],
-        ...report.purchases.map(p => [p.bill_date, p.bill_number ?? p.bill_no, p.vehicle_no, p.payment_type, p.grand_total]),
+        ...report.purchases.map(p => [p.bill_date, p.bill_number ?? p.bill_no, p.vehicle_no, saleTypeLabel(p.payment_type), p.grand_total]),
       ] : [
         ["Date", "Reference", "Description", "Debit", "Credit", "Balance"],
         ...report.ledger.map(e => [e.date, e.ref, e.description, e.debit, e.credit, e.balance]),
@@ -113,7 +114,7 @@ export default function CustomerReportsPage() {
           <h2 className="mb-3 text-lg font-semibold">{tab === "purchases" ? "Purchase history" : "Account ledger"}</h2>
           <div className="overflow-x-auto"><table className="w-full text-left text-sm">
             <thead><tr className="border-b border-border">{(tab === "purchases" ? ["Date", "Bill", "Vehicle", "Payment", "Amount"] : ["Date", "Description", "Debit", "Credit", "Balance"]).map(h => <th key={h} scope="col" className="whitespace-nowrap p-2">{h}</th>)}</tr></thead>
-            <tbody>{tab === "purchases" ? report.purchases.map(p => <tr key={p.bill_no} className="border-b border-border"><td className="p-2 whitespace-nowrap">{p.bill_date.slice(0, 10)}</td><td className="p-2">#{p.bill_number ?? p.bill_no}</td><td className="p-2">{p.vehicle_no || "—"}</td><td className="p-2">{p.payment_type}</td><td className="p-2 whitespace-nowrap">{money(p.grand_total)}</td></tr>) : report.ledger.map((e, i) => <tr key={i} className="border-b border-border"><td className="p-2 whitespace-nowrap">{e.date.slice(0, 10)}</td><td className="p-2">{e.description}</td><td className="p-2 whitespace-nowrap">{money(e.debit)}</td><td className="p-2 whitespace-nowrap">{money(e.credit)}</td><td className="p-2 whitespace-nowrap">{money(e.balance)}</td></tr>)}</tbody>
+            <tbody>{tab === "purchases" ? report.purchases.map(p => <tr key={p.bill_no} className="border-b border-border"><td className="p-2 whitespace-nowrap">{p.bill_date.slice(0, 10)}</td><td className="p-2">#{p.bill_number ?? p.bill_no}</td><td className="p-2">{p.vehicle_no || "—"}</td><td className="p-2">{saleTypeLabel(p.payment_type)}</td><td className="p-2 whitespace-nowrap">{money(p.grand_total)}</td></tr>) : report.ledger.map((e, i) => <tr key={i} className="border-b border-border"><td className="p-2 whitespace-nowrap">{e.date.slice(0, 10)}</td><td className="p-2">{e.description}</td><td className="p-2 whitespace-nowrap">{money(e.debit)}</td><td className="p-2 whitespace-nowrap">{money(e.credit)}</td><td className="p-2 whitespace-nowrap">{money(e.balance)}</td></tr>)}</tbody>
           </table></div>
           {tab === "purchases" && !report.purchases.length && <p className="py-6 text-center text-sm text-fg-muted">No purchases in this period.</p>}
           {tab === "ledger" && <p className="mt-3 text-xs text-fg-muted">Credit bills and receipts only. Cash and digital purchases appear in Purchase history.</p>}

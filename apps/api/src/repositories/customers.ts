@@ -14,16 +14,28 @@ export interface Customer {
   gst_no: string | null;
   email: string | null;
   report_style: "legacy" | "modern";
+  /** 'daily': a Daily Creditor (services/dailyCredit.ts), billed only as Daily Credit and settled
+   *  bill by bill. 'credit': an ordinary credit customer. The two never mix. */
+  customer_category: CustomerCategory;
 }
+
+export type CustomerCategory = "credit" | "daily";
 
 export type CustomerWithAuth = Customer & { password_hash: string | null; password_enc: string | null; google_sub: string | null };
 
-export type CustomerInput = Omit<Customer, "due_amount" | "report_style"> & { due_amount?: number };
+export type CustomerInput = Omit<Customer, "due_amount" | "report_style" | "customer_category"> & {
+  due_amount?: number;
+  customer_category?: CustomerCategory;
+};
+
+function category(value: unknown): CustomerCategory {
+  return value === "daily" ? "daily" : "credit";
+}
 
 /** Explicit column list (never `SELECT *`) so `password_hash` never rides along on a plain
  *  `get()`/`list()` and leaks into a JSON response the way `usersRepo` guards against too. */
 const CUSTOMER_COLUMNS =
-  "code, joined_on, name, address, print_name, phone, due_amount, credit_limit, service_charge, tin_no, gst_no, email, report_style";
+  "code, joined_on, name, address, print_name, phone, due_amount, credit_limit, service_charge, tin_no, gst_no, email, report_style, customer_category";
 
 export const customersRepo = {
   list(): Customer[] {
@@ -68,8 +80,8 @@ export const customersRepo = {
     db.prepare(
       `INSERT INTO customers (
         code, joined_on, name, address, print_name, phone, due_amount, credit_limit,
-        service_charge, tin_no, gst_no, email, report_style
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'modern')`,
+        service_charge, tin_no, gst_no, email, report_style, customer_category
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'modern', ?)`,
     ).run(
       input.code,
       input.joined_on ?? null,
@@ -83,6 +95,7 @@ export const customersRepo = {
       input.tin_no ?? null,
       input.gst_no ?? null,
       input.email?.trim() || null,
+      category(input.customer_category),
     );
     return customersRepo.get(input.code) as Customer;
   },
@@ -106,6 +119,10 @@ export const customersRepo = {
       input.email?.trim() || null,
       code,
     );
+    // The category keeps its current value when the input leaves it out (e.g. a Petbill refresh).
+    if (input.customer_category !== undefined) {
+      db.prepare("UPDATE customers SET customer_category = ? WHERE code = ?").run(category(input.customer_category), code);
+    }
     return customersRepo.get(code);
   },
 

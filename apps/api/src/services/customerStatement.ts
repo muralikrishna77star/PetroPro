@@ -495,7 +495,7 @@ function loadLines(opts: CustomerStatementOptions): StatementLine[] {
        FROM bills b
        JOIN bill_lines l ON l.bill_no = b.bill_no
        LEFT JOIN items i ON i.code = l.item_code
-       WHERE b.customer_code = ? AND b.payment_type = 'credit' AND b.status != 'cancelled'
+       WHERE b.customer_code = ? AND b.payment_type IN ('credit', 'daily_credit') AND b.status != 'cancelled'
          AND date(b.bill_date) BETWEEN ? AND ?
          AND (? = '' OR UPPER(COALESCE(b.vehicle_no, '')) LIKE UPPER(?) || '%')
        ORDER BY ${order}`,

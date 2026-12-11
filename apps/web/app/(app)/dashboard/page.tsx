@@ -30,6 +30,7 @@ import { shownBillNo } from "@/lib/billNumber";
 import { Card } from "@/components/Card";
 import { MetricCard } from "@/components/ui/MetricCard";
 import { PlaceholderWidget } from "@/components/ui/PlaceholderWidget";
+import { saleTypeLabel } from "@/lib/saleTypes";
 
 const LOW_STOCK_THRESHOLD = 10;
 const TREND_DAYS = 7;
@@ -159,7 +160,7 @@ export default function DashboardPage() {
               <tr key={b.bill_no} className="border-b border-border">
                 <td className="py-2 pr-4 font-mono">#{shownBillNo(b)}</td>
                 <td className="py-2 pr-4 text-fg-muted">{b.bill_date}</td>
-                <td className="py-2 pr-4 capitalize">{b.payment_type}</td>
+                <td className="py-2 pr-4">{saleTypeLabel(b.payment_type)}</td>
                 <td className="py-2 pr-4">{b.customer_code ?? b.vehicle_no ?? "—"}</td>
                 <td className="py-2 pr-4 font-mono">₹{b.grand_total.toFixed(2)}</td>
               </tr>
