@@ -208,3 +208,22 @@ test("moving is refused over the limit, once paid against, and for other days un
   const pump = await login("pump", "pump-pass");
   assert.equal((await move(old.bill_no, { to: "cash" }, pump)).statusCode, 403);
 });
+
+test("a Daily Credit bill prints and shares as a Cash bill; only PetroPro shows it as Daily Credit", async () => {
+  const bill = (await sell("daily_credit", "D02", 1)).json().bill;
+  const { text } = (await call("GET", `/bills/${bill.bill_no}/receipt`)).json() as { text: string };
+  assert.match(text, /CASH SALES/);
+  assert.doesNotMatch(text, /DAILY CREDIT/i);
+  assert.doesNotMatch(text, /Auto Stand/, "no creditor's name, as on a cash bill");
+
+  const pdf = await call("GET", `/bills/${bill.bill_no}/pdf`);
+  assert.equal(pdf.statusCode, 200);
+
+  const { token } = (await call("GET", `/bills/${bill.bill_no}/share-link`)).json();
+  const shared = (await app.inject({ method: "GET", url: `/public/invoice/${bill.bill_no}?t=${token}` })).json();
+  assert.equal(shared.bill.payment_type, "cash");
+
+  // Inside PetroPro it's still traced as Daily Credit.
+  assert.equal((await call("GET", `/bills/${bill.bill_no}`)).json().bill.payment_type, "daily_credit");
+  assert.ok((await call("GET", "/daily-credit/D02")).json().open_bills.some((b: { bill_no: number }) => b.bill_no === bill.bill_no));
+});

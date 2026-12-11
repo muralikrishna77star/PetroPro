@@ -667,7 +667,7 @@ export default function BillingPage() {
       await loadLookup(bill.bill_no);
       setMoveCustomer("");
       setMoveMessage(
-        to === "daily_credit" ? `Moved to Daily Credit under ${bill.customer_code}. Reprint it if the customer needs a copy.` : "Moved back to Cash.",
+        to === "daily_credit" ? `Moved to Daily Credit under ${bill.customer_code}. It still prints as a Cash bill.` : "Moved back to Cash.",
       );
       refreshRecentBills();
     } catch (err) {
@@ -774,7 +774,9 @@ export default function BillingPage() {
                   ))}
                 </div>
                 {paymentType === "daily_credit" && (
-                  <span className="text-xs text-fg-muted">Cash bill number, on the Daily Creditor&apos;s account</span>
+                  <span className="text-xs text-fg-muted">
+                    Prints as a Cash bill with a Cash number; tracked on the Daily Creditor&apos;s account
+                  </span>
                 )}
               </div>
             )}

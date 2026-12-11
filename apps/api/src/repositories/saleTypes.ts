@@ -16,6 +16,13 @@ export const SALE_TYPE_LABELS: Record<SaleType, string> = {
   upi: "UPI",
 };
 
+/** The sale type a bill shows on anything printed or shared with the customer: Daily Credit bills
+ *  read as Cash, as the owner decided (2026-12-11). They're told apart only inside PetroPro:
+ *  the Daily Credit page, Billing's lookup, reports, ledgers and statements. */
+export function printedSaleType(paymentType: string): string {
+  return paymentType === "daily_credit" ? "cash" : paymentType;
+}
+
 /** The `sale_type` query value: `null` for every sale type (missing, empty or "all"), `undefined`
  *  for anything that isn't a sale type. */
 export function parseSaleType(value: string | undefined): SaleType | null | undefined {
