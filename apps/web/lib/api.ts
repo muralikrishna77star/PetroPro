@@ -22,7 +22,6 @@ import type {
   CustomerStatementQuery,
   FinYear,
   FleetCardSalesRow,
-  FleetStatus,
   Granularity,
   Group,
   GroupItemSalesRow,
@@ -139,7 +138,6 @@ export type {
   CustomerStatementQuery,
   FinYear,
   FleetCardSalesRow,
-  FleetStatus,
   Granularity,
   Group,
   GroupItemSalesRow,
@@ -559,15 +557,8 @@ export const api = {
       service_charge?: number;
       email?: string;
       phone?: string;
-      customer_type?: "credit" | "fleet";
-      repay_days?: number | null;
     },
   ) => request<Customer>("/customers", { method: "POST", token, body }),
-
-  /** A fleet customer's position before a Fleet Card sale of `amount`: owed, limit, oldest
-   *  unpaid bill, and why the sale would be refused (`blocked`, null when allowed). */
-  getFleetStatus: (token: string, code: string, amount = 0) =>
-    request<FleetStatus>(`/customers/${encodeURIComponent(code)}/fleet-status?amount=${amount}`, { token }),
 
   updateCustomer: (
     token: string,
@@ -583,8 +574,6 @@ export const api = {
       gst_no?: string | null;
       email?: string | null;
       joined_on?: string | null;
-      customer_type?: "credit" | "fleet";
-      repay_days?: number | null;
     },
   ) => request<Customer>(`/customers/${code}`, { method: "PUT", token, body }),
 

@@ -130,8 +130,8 @@ export default async function billRoutes(fastify: FastifyInstance) {
       }
       // A field_operator settles their own pump-side sale directly, but can't extend credit —
       // that requires the customer verification the cashier/billing screen does.
-      if ((paymentType === "credit" || paymentType === "fleet_card") && request.user.role === "field_operator") {
-        return reply.code(403).send({ error: "Field operators cannot create credit or Fleet Card sales" });
+      if (paymentType === "credit" && request.user.role === "field_operator") {
+        return reply.code(403).send({ error: "Field operators cannot create credit sales" });
       }
       try {
         const result = createWalkInBill({

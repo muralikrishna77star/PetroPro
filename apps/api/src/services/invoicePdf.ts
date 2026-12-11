@@ -53,7 +53,7 @@ export function generateInvoicePdf(billNo: number): Promise<Buffer> {
     });
     if (bill.vehicle_no) doc.text(`Vehicle: ${bill.vehicle_no}`);
     if (bill.customer_code) doc.text(`Customer: ${bill.customer_code}`);
-    doc.text(`Payment: ${bill.payment_type === "fleet_card" ? "Fleet Card" : bill.payment_type}`);
+    doc.text(`Payment: ${bill.payment_type}`);
     if (bill.order_no) doc.text(`Order No: ${bill.order_no}`);
     doc.moveDown(0.5);
 

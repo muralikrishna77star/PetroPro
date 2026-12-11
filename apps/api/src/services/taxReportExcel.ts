@@ -37,7 +37,7 @@ export async function taxReportExcel(
             { header: "Date", width: 12, value: (r) => r.bill_date.slice(0, 10) },
             { header: "Bill No", width: 10, value: (r) => r.bill_number ?? r.bill_no },
             { header: "Series", width: 10, value: (r) => (r.bill_series && SERIES[r.bill_series]) || "" },
-            { header: "Payment", width: 10, value: (r) => (r.payment_type === "fleet_card" ? "Fleet Card" : r.payment_type) },
+            { header: "Payment", width: 10, value: (r) => r.payment_type },
             { header: "Item", width: 28, value: (r) => r.item_name },
             { header: "HSN", width: 10, value: (r) => r.hsn_code },
             { header: "Qty", width: 10, value: (r) => r.qty },

@@ -19,8 +19,6 @@ export default function CustomersPage() {
   const [newName, setNewName] = useState("");
   const [newCreditLimit, setNewCreditLimit] = useState("");
   const [newPhone, setNewPhone] = useState("");
-  const [newType, setNewType] = useState<"credit" | "fleet">("credit");
-  const [newRepayDays, setNewRepayDays] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
 
   const [receiptAmount, setReceiptAmount] = useState("");
@@ -38,11 +36,6 @@ export default function CustomersPage() {
   const [emailError, setEmailError] = useState<string | null>(null);
   const [emailMessage, setEmailMessage] = useState<string | null>(null);
   const [phoneInput, setPhoneInput] = useState("");
-  const [typeInput, setTypeInput] = useState<"credit" | "fleet">("credit");
-  const [limitInput, setLimitInput] = useState("");
-  const [repayDaysInput, setRepayDaysInput] = useState("");
-  const [accountError, setAccountError] = useState<string | null>(null);
-  const [accountMessage, setAccountMessage] = useState<string | null>(null);
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const [phoneMessage, setPhoneMessage] = useState<string | null>(null);
   const [settingPassword, setSettingPassword] = useState(false);
@@ -80,11 +73,6 @@ export default function CustomersPage() {
     setCurrentPassword(undefined);
     setPasswordShown(false);
     setPhoneInput(customer.phone ?? "");
-    setTypeInput(customer.customer_type ?? "credit");
-    setLimitInput(String(customer.credit_limit ?? 0));
-    setRepayDaysInput(customer.repay_days != null ? String(customer.repay_days) : "");
-    setAccountError(null);
-    setAccountMessage(null);
     setPhoneError(null);
     setPhoneMessage(null);
     if (canViewLedger) {
@@ -106,11 +94,7 @@ export default function CustomersPage() {
         name: newName,
         credit_limit: newCreditLimit ? Number(newCreditLimit) : 0,
         phone: newPhone || undefined,
-        customer_type: newType,
-        repay_days: newType === "fleet" && newRepayDays ? Number(newRepayDays) : null,
       });
-      setNewType("credit");
-      setNewRepayDays("");
       setNewCode("");
       setNewName("");
       setNewCreditLimit("");
@@ -177,26 +161,6 @@ export default function CustomersPage() {
       setEmailMessage(email ? "Email saved." : "Email removed.");
     } catch (err) {
       setEmailError(err instanceof ApiError ? err.message : "Could not save email");
-    }
-  }
-
-  async function handleSaveAccount(e: React.FormEvent) {
-    e.preventDefault();
-    if (!session || !selected) return;
-    setAccountError(null);
-    setAccountMessage(null);
-    try {
-      const updated = await api.updateCustomer(session.token, selected.code, {
-        ...selected,
-        customer_type: typeInput,
-        credit_limit: limitInput ? Number(limitInput) : 0,
-        repay_days: typeInput === "fleet" && repayDaysInput !== "" ? Number(repayDaysInput) : null,
-      });
-      setSelected(updated);
-      refreshCustomers(session.token);
-      setAccountMessage("Saved.");
-    } catch (err) {
-      setAccountError(err instanceof ApiError ? err.message : "Could not save");
     }
   }
 
@@ -305,32 +269,11 @@ export default function CustomersPage() {
                 />
                 <input
                   type="number"
-                  placeholder={newType === "fleet" ? "Fleet limit" : "Credit limit"}
+                  placeholder="Credit limit"
                   className="w-28 rounded-lg border border-border px-3 py-1.5 text-sm  bg-bg-elevated"
                   value={newCreditLimit}
                   onChange={(e) => setNewCreditLimit(e.target.value)}
                 />
-              </div>
-              <div className="flex gap-2">
-                <select
-                  aria-label="Customer type"
-                  className="flex-1 rounded-lg border border-border px-3 py-1.5 text-sm  bg-bg-elevated"
-                  value={newType}
-                  onChange={(e) => setNewType(e.target.value as "credit" | "fleet")}
-                >
-                  <option value="credit">Credit customer</option>
-                  <option value="fleet">Fleet Card customer</option>
-                </select>
-                {newType === "fleet" && (
-                  <input
-                    type="number"
-                    min={0}
-                    placeholder="Repay days"
-                    className="w-28 rounded-lg border border-border px-3 py-1.5 text-sm  bg-bg-elevated"
-                    value={newRepayDays}
-                    onChange={(e) => setNewRepayDays(e.target.value)}
-                  />
-                )}
               </div>
               <input
                 type="tel"
@@ -356,9 +299,6 @@ export default function CustomersPage() {
                   }`}
                 >
                   <span className="font-medium">{c.code}</span> — {c.name} — due ₹{c.due_amount.toFixed(2)}
-                  {c.customer_type === "fleet" && (
-                    <span className="ml-2 rounded bg-secondary/15 px-1.5 py-0.5 text-xs font-medium">Fleet Card</span>
-                  )}
                 </button>
               </li>
             ))}
@@ -374,58 +314,10 @@ export default function CustomersPage() {
               <div>
                 <h2 className="text-lg font-semibold">{selected.name} ({selected.code})</h2>
                 <p className="text-sm text-fg-muted">
-                  {selected.customer_type === "fleet" ? "Fleet Card customer · " : ""}
-                  Due: ₹{selected.due_amount.toFixed(2)} · {selected.customer_type === "fleet" ? "Fleet limit" : "Credit limit"}: ₹
-                  {selected.credit_limit.toFixed(2)}
-                  {selected.customer_type === "fleet" && selected.repay_days != null && <> · Repay in {selected.repay_days} days</>}
+                  Due: ₹{selected.due_amount.toFixed(2)} · Credit limit: ₹{selected.credit_limit.toFixed(2)}
                   {selected.phone && <> · WhatsApp: {selected.phone}</>}
                 </p>
               </div>
-
-              {(session.role === "super_admin" || session.role === "owner") && (
-                <form onSubmit={handleSaveAccount} className="rounded-lg border border-border p-3 ">
-                  <h3 className="mb-2 text-sm font-medium">Customer type and limit</h3>
-                  <p className="mb-2 text-xs text-fg-muted">
-                    Fleet Card customers buy on short-term credit with the Fleet Card sale type in Billing, never on
-                    Credit. A new Fleet Card sale is refused over the limit, or while a Fleet Card bill has been unpaid
-                    for longer than the repay days. A limit of 0 means no limit.
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    <select
-                      aria-label="Customer type"
-                      className="flex-1 rounded-lg border border-border px-3 py-1.5 text-sm  bg-bg-elevated"
-                      value={typeInput}
-                      onChange={(e) => setTypeInput(e.target.value as "credit" | "fleet")}
-                    >
-                      <option value="credit">Credit customer</option>
-                      <option value="fleet">Fleet Card customer</option>
-                    </select>
-                    <input
-                      type="number"
-                      min={0}
-                      aria-label="Limit"
-                      placeholder="Limit"
-                      className="w-28 rounded-lg border border-border px-3 py-1.5 text-sm  bg-bg-elevated"
-                      value={limitInput}
-                      onChange={(e) => setLimitInput(e.target.value)}
-                    />
-                    {typeInput === "fleet" && (
-                      <input
-                        type="number"
-                        min={0}
-                        aria-label="Repay days"
-                        placeholder="Repay days"
-                        className="w-28 rounded-lg border border-border px-3 py-1.5 text-sm  bg-bg-elevated"
-                        value={repayDaysInput}
-                        onChange={(e) => setRepayDaysInput(e.target.value)}
-                      />
-                    )}
-                    <button className="rounded-lg bg-primary px-3 py-1.5 text-sm text-white">Save</button>
-                  </div>
-                  {accountError && <p className="mt-2 text-sm text-error">{accountError}</p>}
-                  {accountMessage && <p className="mt-2 text-sm text-success">{accountMessage}</p>}
-                </form>
-              )}
 
               {(session.role === "super_admin" || session.role === "owner") && (
                 <form onSubmit={handleSavePhone} className="rounded-lg border border-border p-3 ">
