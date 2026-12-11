@@ -8,7 +8,7 @@ export interface ResetSummary {
 }
 
 /** Transactional/history tables — cleared on a "go live" reset. Deliberately excludes setup
- *  data (groups, items, customers, vehicles, fleet_cards, pumps, tenants, settings, users):
+ *  data (groups, items, customers, vehicles, pumps, tenants, settings, users):
  *  that's the client's configuration work, not demo history, and shouldn't be lost.
  *
  *  Order matters here — `PRAGMA foreign_keys = ON` (schema.ts) means a parent row can't be

@@ -1,6 +1,7 @@
-import type { TaxRateFilter } from "@petropro/shared-types";
+import type { SaleType, TaxRateFilter } from "@petropro/shared-types";
 import { taxReportsRepo } from "../repositories/taxReports.js";
 import { buildTaxWorkbook, figureColumns, rateLabel } from "./gstExcel.js";
+import { SALE_TYPE_LABELS, saleTypeHeading } from "../repositories/saleTypes.js";
 
 export type TaxReportKind = "bills" | "items" | "daily" | "monthly";
 
@@ -23,11 +24,12 @@ export async function taxReportExcel(
   from: string,
   to: string,
   rate: TaxRateFilter,
+  saleType?: SaleType | null,
 ): Promise<{ buffer: Buffer; filename: string }> {
-  const range = `${from} to ${to}, ${rateFilterLabel(rate)}`;
+  const range = `${from} to ${to}, ${rateFilterLabel(rate)}${saleTypeHeading(saleType)}`;
   switch (kind) {
     case "bills": {
-      const rows = taxReportsRepo.billLines(from, to, rate);
+      const rows = taxReportsRepo.billLines(from, to, rate, saleType);
       return {
         filename: `day-tax-report-${from}-to-${to}.xlsx`,
         buffer: await buildTaxWorkbook(
@@ -37,7 +39,7 @@ export async function taxReportExcel(
             { header: "Date", width: 12, value: (r) => r.bill_date.slice(0, 10) },
             { header: "Bill No", width: 10, value: (r) => r.bill_number ?? r.bill_no },
             { header: "Series", width: 10, value: (r) => (r.bill_series && SERIES[r.bill_series]) || "" },
-            { header: "Payment", width: 10, value: (r) => r.payment_type },
+            { header: "Sale type", width: 10, value: (r) => SALE_TYPE_LABELS[r.payment_type as SaleType] ?? r.payment_type },
             { header: "Item", width: 28, value: (r) => r.item_name },
             { header: "HSN", width: 10, value: (r) => r.hsn_code },
             { header: "Qty", width: 10, value: (r) => r.qty },
@@ -51,7 +53,7 @@ export async function taxReportExcel(
       };
     }
     case "items": {
-      const rows = taxReportsRepo.items(from, to, rate);
+      const rows = taxReportsRepo.items(from, to, rate, saleType);
       return {
         filename: `item-wise-tax-${from}-to-${to}.xlsx`,
         buffer: await buildTaxWorkbook(
@@ -72,7 +74,7 @@ export async function taxReportExcel(
     case "daily":
     case "monthly": {
       const daily = kind === "daily";
-      const rows = taxReportsRepo.periods(from, to, daily ? "day" : "month", rate);
+      const rows = taxReportsRepo.periods(from, to, daily ? "day" : "month", rate, saleType);
       return {
         filename: `${daily ? "day-wise" : "month-wise"}-tax-summary-${from}-to-${to}.xlsx`,
         buffer: await buildTaxWorkbook(

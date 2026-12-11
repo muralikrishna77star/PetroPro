@@ -51,9 +51,9 @@ test("legacy rows inserted without a key are still found by their cleaned-up num
 
 test("near matches find the same plate keyed differently and one-character typos, and merge moves the bills", () => {
   db.prepare("INSERT INTO vehicles (vehicle_no, customer_code) VALUES ('MH12 QQ 7777', NULL)").run();
-  vehiclesRepo.create({ vehicle_no: "MH12QQ7777", customer_code: "FLEET", fleet_card: null });
-  vehiclesRepo.create({ vehicle_no: "MH12QQ7771", customer_code: null, fleet_card: null });
-  vehiclesRepo.create({ vehicle_no: "MH12QQ7O77", customer_code: null, fleet_card: null }); // letter O
+  vehiclesRepo.create({ vehicle_no: "MH12QQ7777", customer_code: "FLEET" });
+  vehiclesRepo.create({ vehicle_no: "MH12QQ7771", customer_code: null });
+  vehiclesRepo.create({ vehicle_no: "MH12QQ7O77", customer_code: null }); // letter O
   const typo = bill("MH12QQ7771");
   const spaced = bill("MH12 QQ 7777");
   assert.equal(spaced.bill.vehicle_no, "MH12 QQ 7777", "an exact match wins over the cleaned-up one");
@@ -80,8 +80,8 @@ test("near matches find the same plate keyed differently and one-character typos
 });
 
 test("numbers marked as different vehicles stop being suggested", () => {
-  vehiclesRepo.create({ vehicle_no: "DL01AA1001", customer_code: "FLEET", fleet_card: null });
-  vehiclesRepo.create({ vehicle_no: "DL01AA1002", customer_code: "FLEET", fleet_card: null });
+  vehiclesRepo.create({ vehicle_no: "DL01AA1001", customer_code: "FLEET" });
+  vehiclesRepo.create({ vehicle_no: "DL01AA1002", customer_code: "FLEET" });
   const has = () => vehiclesRepo.nearMatches().groups.some((g) => g.vehicles.some((v) => v.vehicle_no === "DL01AA1001"));
   assert.equal(has(), true);
   vehiclesRepo.markDistinct(["DL01AA1001", "DL01AA1002"]);
@@ -95,7 +95,7 @@ test("merge refuses unknown numbers and changes nothing", () => {
 });
 
 test("sequential fleet plates come as separate pairs, not one chained group, and pages are capped", () => {
-  for (const n of ["3001", "3002", "3003", "3004"]) vehiclesRepo.create({ vehicle_no: `GJ05FL${n}`, customer_code: null, fleet_card: null });
+  for (const n of ["3001", "3002", "3003", "3004"]) vehiclesRepo.create({ vehicle_no: `GJ05FL${n}`, customer_code: null });
   const page = vehiclesRepo.nearMatches({ kind: "similar", limit: 2 });
   assert.equal(page.groups.length, 2);
   const fleet = vehiclesRepo.nearMatches({ kind: "similar", limit: 200 }).groups.filter((g) => g.vehicles[0].vehicle_no.startsWith("GJ05FL"));
@@ -105,10 +105,10 @@ test("sequential fleet plates come as separate pairs, not one chained group, and
 
 test("merge all same-number groups keeps the busiest number and leaves owner conflicts alone", () => {
   db.prepare("INSERT INTO vehicles (vehicle_no, customer_code) VALUES ('RJ14 CC 2020', NULL)").run();
-  vehiclesRepo.create({ vehicle_no: "RJ14CC2020", customer_code: "FLEET", fleet_card: null });
+  vehiclesRepo.create({ vehicle_no: "RJ14CC2020", customer_code: "FLEET" });
   const busy = bill("RJ14 CC 2020");
   db.prepare("INSERT INTO vehicles (vehicle_no, customer_code) VALUES ('UP32 DD 3030', 'FLEET')").run();
-  vehiclesRepo.create({ vehicle_no: "UP32DD3030", customer_code: "OTHER", fleet_card: null });
+  vehiclesRepo.create({ vehicle_no: "UP32DD3030", customer_code: "OTHER" });
 
   const result = vehiclesRepo.mergeAllSame();
   assert.ok(result.groups >= 1);

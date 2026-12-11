@@ -223,7 +223,7 @@ for (const c of CUSTOMERS) {
   }
   for (let v = 0; v < c.vehicles; v++) {
     const vehicle = `TN${pick(["24", "70", "29", "19"])}${pick(series)}${String(1000 + Math.floor(random() * 8999))}`;
-    if (!vehiclesRepo.get(vehicle)) vehiclesRepo.create({ vehicle_no: vehicle, customer_code: c.code, fleet_card: null });
+    if (!vehiclesRepo.get(vehicle)) vehiclesRepo.create({ vehicle_no: vehicle, customer_code: c.code });
     fleet.push({ vehicle, customer: c.code, kind: c.kind, odometer: Math.round(between(40000, 180000)) });
   }
 }

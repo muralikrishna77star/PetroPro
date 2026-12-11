@@ -21,11 +21,11 @@ vehicle no., user id) and existing rows are skipped, not duplicated or overwritt
 | `GROUP.DBF` | `groups` | Direct field mapping. |
 | `ITEM.DBF` | `items` | `MAGE` (`Y`/`N`) → `track_mileage` boolean. `group_code` is dropped to `null` if it doesn't match an imported group (defensive FK check, not an error). |
 | `CUSTOMER.DBF` | `customers` | Direct field mapping; `PHONE` (numeric in legacy) becomes a string. |
-| `VEH_DET.DBF` | `vehicles` + `fleet_cards` | See "Fleet cards" below. |
+| `VEH_DET.DBF` | `vehicles` | `FLEETCARD` is dropped: see "Fleet cards" below. |
 | `USERTAB.DBF` | `users` | See "Passwords" below. |
 
 **Not imported:**
-- `FLEETCARD.DBF` — see "Fleet cards" below for why.
+- `FLEETCARD.DBF` — see "Fleet cards" below.
 - The full transactional history (`<MON>BIL<YY>`, `<MON>STK<YY>`, `PURCH<YY>`, `RECPT<YY>`, etc.,
   across every fiscal year in `legacy/Workarea/`) is still **not** migrated by `import.ts` — only
   master data (catalog, customers, vehicles, users). Decades of monthly transaction tables across
@@ -184,7 +184,13 @@ ignores LEVEL and makes everyone an Operator, see "Passwords" above). If your le
 data has real level-2 cashier accounts, they'll import correctly; if the actual FoxPro source used
 LEVEL differently, revisit `importUsers()` in `apps/api/src/dbf/import.ts`.
 
-## Fleet cards: a schema mismatch, resolved by assumption
+## Fleet cards: not migrated (facility removed 2026-12-11)
+
+The owner decided on 2026-12-11 that PetroPro has no fleet card facility: card sales are handled
+as ordinary **Card** bills (Cash series numbers), and the reports' Sale type filter shows them on
+their own. The importers no longer read `VEH_DET.FLEETCARD` or `FLEETCARD.DBF`. Databases imported
+earlier keep a `fleet_cards` table and a `vehicles.fleet_card` column that nothing uses. What
+follows is the earlier mapping, kept for the record.
 
 The modern `fleet_cards` table has `card_no` as its primary key (a distinct card identifier). But
 neither legacy table actually carries one:

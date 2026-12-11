@@ -126,7 +126,7 @@ export const TOUR_SLIDES: TourSlide[] = [
     bullets: [
       "Credit limit, opening balance and running dues",
       "Record payments by cash, cheque or bank transfer",
-      "Vehicles linked to their owner, with fleet cards",
+      "Vehicles linked to their owner",
       "Give each customer their own portal login",
     ],
     image: shot("customers", "Customer details for a fleet customer showing dues, credit limit, receipts and portal login"),
@@ -164,7 +164,7 @@ export const TOUR_SLIDES: TourSlide[] = [
     intro: "Item-wise, cashier-wise, group-wise and HSN-wise sales, and GST summaries, by day, month, quarter or year.",
     bullets: [
       "GST summary split by tax rate, with taxable value and tax",
-      "Bill register, vehicle-wise and fleet card sales",
+      "Bill register and vehicle-wise sales, for all sales or just Cash, Credit, Card or UPI",
       "Download to Excel or PDF",
       "Fuel and lubricant taxes kept apart",
     ],

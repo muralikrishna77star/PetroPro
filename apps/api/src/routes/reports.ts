@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import type { SaleType } from "@petropro/shared-types";
 import { reportsRepo, type Granularity } from "../repositories/reports.js";
 import { stockRepo } from "../repositories/stock.js";
 import { dipReadingsRepo } from "../repositories/tanks.js";
@@ -10,12 +11,15 @@ import { generateGstSummaryExcel } from "../services/gstExcel.js";
 import { taxReportsRepo, parseRateFilter } from "../repositories/taxReports.js";
 import { taxReportExcel, type TaxReportKind } from "../services/taxReportExcel.js";
 import { getCustomerStatement } from "../services/customerStatement.js";
+import { parseSaleType } from "../repositories/saleTypes.js";
 import { generateCustomerStatementPdf } from "../services/customerStatementPdf.js";
 
 interface RangeQuery {
   from?: string;
   to?: string;
   granularity?: string;
+  /** cash, credit, card or upi: only bills made with that sale type. Missing or "all": every bill. */
+  sale_type?: string;
 }
 
 interface StatementQuery {
@@ -30,7 +34,10 @@ interface TaxQuery {
   from?: string;
   to?: string;
   rate?: string;
+  sale_type?: string;
 }
+
+const SALE_TYPE_ERROR = "sale_type must be all, cash, credit, card or upi";
 
 const TAX_REPORT_KINDS: TaxReportKind[] = ["bills", "items", "daily", "monthly"];
 
@@ -41,13 +48,17 @@ function isDate(value: string | undefined): value is string {
 
 /** Tax reports need both dates, in order, and a rate filter they understand: an empty report
  *  from a mistyped date would read as "no tax that day". */
-function taxQuery(query: TaxQuery): { from: string; to: string; rate: NonNullable<ReturnType<typeof parseRateFilter>> } | string {
+function taxQuery(
+  query: TaxQuery,
+): { from: string; to: string; rate: NonNullable<ReturnType<typeof parseRateFilter>>; saleType: SaleType | null } | string {
   if (!isDate(query.from) || !isDate(query.to) || query.from > query.to) {
     return "Choose valid From and To dates in chronological order";
   }
   const rate = parseRateFilter(query.rate);
   if (rate === undefined) return "rate must be taxable, all, or a tax percentage";
-  return { from: query.from, to: query.to, rate };
+  const saleType = parseSaleType(query.sale_type);
+  if (saleType === undefined) return SALE_TYPE_ERROR;
+  return { from: query.from, to: query.to, rate, saleType };
 }
 
 const GRANULARITIES: Granularity[] = ["day", "week", "month", "quarter", "half-year", "year"];
@@ -70,18 +81,20 @@ export default async function reportRoutes(fastify: FastifyInstance) {
     { preHandler: reportViewers },
     async (request, reply) => {
       const { from, to, granularity } = resolveRange(request.query);
+      const saleType = parseSaleType(request.query.sale_type);
+      if (saleType === undefined) return reply.code(400).send({ error: SALE_TYPE_ERROR });
       switch (request.query.groupBy) {
         case "cashier":
-          return reportsRepo.salesByCashier(from, to, granularity);
+          return reportsRepo.salesByCashier(from, to, granularity, saleType);
         case "group":
-          return reportsRepo.salesByGroup(from, to, granularity);
+          return reportsRepo.salesByGroup(from, to, granularity, saleType);
         case "group-items":
-          return reportsRepo.salesByGroupItems(from, to, granularity);
+          return reportsRepo.salesByGroupItems(from, to, granularity, saleType);
         case "hsn":
-          return reportsRepo.salesByHsn(from, to, granularity);
+          return reportsRepo.salesByHsn(from, to, granularity, saleType);
         case "item":
         case undefined:
-          return reportsRepo.salesByItem(from, to, granularity);
+          return reportsRepo.salesByItem(from, to, granularity, saleType);
         default:
           return reply.code(400).send({ error: "groupBy must be item, cashier, group, group-items, or hsn" });
       }
@@ -91,33 +104,30 @@ export default async function reportRoutes(fastify: FastifyInstance) {
   fastify.get<{ Querystring: RangeQuery & { status?: string } }>(
     "/reports/bills",
     { preHandler: reportViewers },
-    async (request) => {
+    async (request, reply) => {
       const { from, to } = resolveRange(request.query);
-      return reportsRepo.billRegister(from, to, request.query.status);
+      const saleType = parseSaleType(request.query.sale_type);
+      if (saleType === undefined) return reply.code(400).send({ error: SALE_TYPE_ERROR });
+      return reportsRepo.billRegister(from, to, request.query.status, saleType);
     },
   );
 
   fastify.get<{ Querystring: RangeQuery }>(
     "/reports/vehicles",
     { preHandler: reportViewers },
-    async (request) => {
+    async (request, reply) => {
       const { from, to } = resolveRange(request.query);
-      return reportsRepo.vehicleSales(from, to);
+      const saleType = parseSaleType(request.query.sale_type);
+      if (saleType === undefined) return reply.code(400).send({ error: SALE_TYPE_ERROR });
+      return reportsRepo.vehicleSales(from, to, saleType);
     },
   );
 
-  fastify.get<{ Querystring: RangeQuery }>(
-    "/reports/fleet-cards",
-    { preHandler: reportViewers },
-    async (request) => {
-      const { from, to } = resolveRange(request.query);
-      return reportsRepo.fleetCardSales(from, to);
-    },
-  );
-
-  fastify.get<{ Querystring: RangeQuery }>("/reports/gst", { preHandler: reportViewers }, async (request) => {
+  fastify.get<{ Querystring: RangeQuery }>("/reports/gst", { preHandler: reportViewers }, async (request, reply) => {
     const { from, to, granularity } = resolveRange(request.query);
-    return reportsRepo.gstSummary(from, to, granularity);
+    const saleType = parseSaleType(request.query.sale_type);
+    if (saleType === undefined) return reply.code(400).send({ error: SALE_TYPE_ERROR });
+    return reportsRepo.gstSummary(from, to, granularity, saleType);
   });
 
   fastify.get<{ Querystring: RangeQuery }>(
@@ -125,7 +135,9 @@ export default async function reportRoutes(fastify: FastifyInstance) {
     { preHandler: reportViewers },
     async (request, reply) => {
       const { from, to, granularity } = resolveRange(request.query);
-      const buffer = await generateGstSummaryExcel(from, to, granularity);
+      const saleType = parseSaleType(request.query.sale_type);
+      if (saleType === undefined) return reply.code(400).send({ error: SALE_TYPE_ERROR });
+      const buffer = await generateGstSummaryExcel(from, to, granularity, saleType);
       return reply
         .header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         .header("Content-Disposition", `attachment; filename="gst-summary-${from}-to-${to}.xlsx"`)
@@ -145,9 +157,9 @@ export default async function reportRoutes(fastify: FastifyInstance) {
       }
       const query = taxQuery(request.query);
       if (typeof query === "string") return reply.code(400).send({ error: query });
-      const { from, to, rate } = query;
+      const { from, to, rate, saleType } = query;
       if (excel) {
-        const { buffer, filename } = await taxReportExcel(kind, from, to, rate);
+        const { buffer, filename } = await taxReportExcel(kind, from, to, rate, saleType);
         return reply
           .header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
           .header("Content-Disposition", `attachment; filename="${filename}"`)
@@ -155,13 +167,13 @@ export default async function reportRoutes(fastify: FastifyInstance) {
       }
       switch (kind) {
         case "bills":
-          return taxReportsRepo.billLines(from, to, rate);
+          return taxReportsRepo.billLines(from, to, rate, saleType);
         case "items":
-          return taxReportsRepo.items(from, to, rate);
+          return taxReportsRepo.items(from, to, rate, saleType);
         case "daily":
-          return taxReportsRepo.periods(from, to, "day", rate);
+          return taxReportsRepo.periods(from, to, "day", rate, saleType);
         case "monthly":
-          return taxReportsRepo.periods(from, to, "month", rate);
+          return taxReportsRepo.periods(from, to, "month", rate, saleType);
       }
     },
   );

@@ -63,7 +63,7 @@ Source-availability key: 🟢 program source survives · 🟡 report layout only
 | Customer Receipts | `rec_rep` | 🟡 REC_REP | Receipts are recorded (`POST /receipts`) but have **no dedicated report/list view** beyond what a per-customer ledger entry shows | 2/3 |
 | Customer Ledger | `displedg` | 🟡 LEDGER/DISPLEDG | `/reports` → customer ledger (computed on the fly, not a stored table — see `Project_Status.md`) | 3 |
 | Vehicle Sales Report | `vws` | 🟡 VWS | `/reports` → vehicles | 3 |
-| Vehicle MileAge Report / Fleet Card Report | `vwsmage`/`dfltRep` | 🟡 VWSMAGE | `/reports` → mileage, `/reports` → fleet-cards | 3 |
+| Vehicle MileAge Report / Fleet Card Report | `vwsmage`/`dfltRep` | 🟡 VWSMAGE | `/reports` → mileage; the Fleet Card Report was removed 2026-12-11 (no fleet card facility; card sales are Card bills, shown alone by the reports' Sale type filter) | 3 |
 
 ### Tax Reports
 

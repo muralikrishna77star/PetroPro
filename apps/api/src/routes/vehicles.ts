@@ -61,7 +61,7 @@ export default async function vehicleRoutes(fastify: FastifyInstance) {
       }
       const existing = vehiclesRepo.resolve(vehicleNo);
       if (existing) return reply.code(409).send({ error: `${existing.vehicle_no} is already on file` });
-      const vehicle = vehiclesRepo.create({ vehicle_no: vehicleNo, customer_code: customerCode, fleet_card: null });
+      const vehicle = vehiclesRepo.create({ vehicle_no: vehicleNo, customer_code: customerCode });
       auditLogsRepo.record({ user_id: request.user.sub, action: "create_vehicle", entity_type: "vehicle", details: vehicle });
       return reply.code(201).send(vehicle);
     },

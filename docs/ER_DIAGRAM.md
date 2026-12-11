@@ -11,7 +11,6 @@ erDiagram
     ITEMS  ||--o{ RATE_CHANGES : "repriced by"
 
     CUSTOMERS ||--o{ VEHICLES : owns
-    CUSTOMERS ||--o{ FLEET_CARDS : holds
     CUSTOMERS ||--o{ BILLS : "billed to"
     CUSTOMERS ||--o{ RECEIPTS : pays
     CUSTOMERS ||--o{ OPENING_BALANCES : "starts with"
@@ -54,7 +53,6 @@ erDiagram
     VEHICLES {
         string vehicle_no PK
         string customer_code FK
-        string fleet_card
     }
     USERS {
         string user_id PK

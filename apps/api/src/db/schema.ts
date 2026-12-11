@@ -64,16 +64,12 @@ export function applySchema(db: DatabaseSync): void {
       gst_no TEXT
     );
 
-    CREATE TABLE IF NOT EXISTS fleet_cards (
-      card_no TEXT PRIMARY KEY,
-      customer_code TEXT REFERENCES customers(code),
-      vehicle_no TEXT
-    );
-
+    -- Databases made before the fleet card facility was removed (2026-12-11) still have a
+    -- fleet_cards table and a vehicles.fleet_card column, holding Petbill's card numbers. Nothing
+    -- reads or writes them any more.
     CREATE TABLE IF NOT EXISTS vehicles (
       vehicle_no TEXT PRIMARY KEY,
-      customer_code TEXT REFERENCES customers(code),
-      fleet_card TEXT REFERENCES fleet_cards(card_no)
+      customer_code TEXT REFERENCES customers(code)
     );
 
     CREATE TABLE IF NOT EXISTS users (
@@ -243,7 +239,6 @@ export function applySchema(db: DatabaseSync): void {
     );
     INSERT OR IGNORE INTO settings (key, value) VALUES
       ('KEROSENE', 'NO'),
-      ('FLEETCARDENTRY', 'NO'),
       ('PRINTTESTMODE', 'YES'),
       ('PRINTSPECIALCHARACTERS', 'NO'),
       ('BILLENTRY', 'NO'),

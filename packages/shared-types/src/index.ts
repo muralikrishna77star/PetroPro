@@ -604,7 +604,6 @@ export interface PurchaseGroupItemRow {
 export interface Vehicle {
   vehicle_no: string;
   customer_code: string | null;
-  fleet_card: string | null;
 }
 
 /** Vehicle numbers that look like one vehicle keyed in different ways — the Vehicles screen's
@@ -671,12 +670,6 @@ export interface CustomerStatementQuery {
   withOpening?: boolean;
 }
 
-export interface FleetCardSalesRow {
-  fleet_card: string;
-  bill_count: number;
-  amount: number;
-}
-
 export interface GstSummaryRow {
   bucket: string;
   tax_percent: number;
@@ -692,6 +685,10 @@ export interface GstSummaryRow {
  *  Petbill's 0 (every line that carried tax), a number one rate. `0` picks the untaxed lines
  *  (petrol and diesel, which are outside GST) and `all` takes every line. */
 export type TaxRateFilter = "taxable" | "all" | number;
+
+/** How a bill was paid (bills.payment_type), as the reports' Sale type filter offers it. Card and
+ *  UPI bills are numbered in the Cash series. */
+export type SaleType = "cash" | "credit" | "card" | "upi";
 
 /** CGST/SGST figures every tax report row carries. */
 export interface TaxFigures {
@@ -752,7 +749,6 @@ export interface Tenant {
 
 export type SettingKey =
   | "KEROSENE"
-  | "FLEETCARDENTRY"
   | "PRINTTESTMODE"
   | "PRINTSPECIALCHARACTERS"
   | "BILLENTRY"

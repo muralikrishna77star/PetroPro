@@ -111,22 +111,13 @@ function importCustomers(): ImportSummary {
 }
 
 /**
- * Fleet cards + vehicles both come from VEH_DET.DBF. The legacy FLEETCARD.DBF table is *not*
- * imported separately: it only records (customer, vehicle) pairs with no card-number field of
- * its own, so it can't populate fleet_cards.card_no (our schema's PK) — it's a subset of the
- * same association VEH_DET.FLEETCARD already carries. If that assumption turns out wrong,
- * revisit — the original FoxPro business logic behind the two tables isn't fully documented in
- * docs/DATA_DICTIONARY.md.
+ * Vehicles come from VEH_DET.DBF. Its FLEETCARD column, and the FLEETCARD.DBF table, are not
+ * imported: PetroPro has no fleet card facility (card sales are plain Card bills).
  */
-function importVehiclesAndFleetCards(): { vehicles: ImportSummary; fleetCards: ImportSummary } {
+function importVehicles(): ImportSummary {
   const vehicles: ImportSummary = { table: "vehicles", totalRows: 0, imported: 0, skippedExisting: 0, skippedInvalid: 0 };
-  const fleetCards: ImportSummary = { table: "fleet_cards", totalRows: 0, imported: 0, skippedExisting: 0, skippedInvalid: 0 };
-
-  const knownFleetCards = new Set<string>();
   const existingVehicle = db.prepare("SELECT 1 FROM vehicles WHERE vehicle_no = ?");
-  const existingFleetCard = db.prepare("SELECT 1 FROM fleet_cards WHERE card_no = ?");
-  const insertFleetCard = db.prepare("INSERT INTO fleet_cards (card_no, customer_code, vehicle_no) VALUES (?, ?, ?)");
-  const insertVehicle = db.prepare("INSERT INTO vehicles (vehicle_no, customer_code, fleet_card) VALUES (?, ?, ?)");
+  const insertVehicle = db.prepare("INSERT INTO vehicles (vehicle_no, customer_code) VALUES (?, ?)");
 
   db.exec("BEGIN");
   try {
@@ -141,23 +132,8 @@ function importVehiclesAndFleetCards(): { vehicles: ImportSummary; fleetCards: I
         vehicles.skippedExisting++;
         continue;
       }
-
       const customerCode = str(row, "CUST_CODE") || null;
-      const validCustomer = customerCode && customersRepo.get(customerCode) ? customerCode : null;
-      const fleetCard = str(row, "FLEETCARD") || null;
-
-      if (fleetCard && !knownFleetCards.has(fleetCard)) {
-        fleetCards.totalRows++;
-        if (existingFleetCard.get(fleetCard)) {
-          fleetCards.skippedExisting++;
-        } else {
-          insertFleetCard.run(fleetCard, validCustomer, vehicleNo);
-          fleetCards.imported++;
-        }
-        knownFleetCards.add(fleetCard);
-      }
-
-      insertVehicle.run(vehicleNo, validCustomer, fleetCard && knownFleetCards.has(fleetCard) ? fleetCard : null);
+      insertVehicle.run(vehicleNo, customerCode && customersRepo.get(customerCode) ? customerCode : null);
       vehicles.imported++;
     }
     db.exec("COMMIT");
@@ -166,7 +142,7 @@ function importVehiclesAndFleetCards(): { vehicles: ImportSummary; fleetCards: I
     throw err;
   }
 
-  return { vehicles, fleetCards };
+  return vehicles;
 }
 
 /**
@@ -251,8 +227,7 @@ function importTenant(): ImportSummary {
 
 export function runImport(): ImportSummary[] {
   const results = [importGroups(), importItems(), importCustomers()];
-  const { vehicles, fleetCards } = importVehiclesAndFleetCards();
-  results.push(fleetCards, vehicles, importUsers(), importTenant());
+  results.push(importVehicles(), importUsers(), importTenant());
   return results;
 }
 
