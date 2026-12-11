@@ -64,7 +64,7 @@ forms — fuel is priced tax-inclusive by convention.
 **Core domain model** (full detail + relationships in
 [docs/ER_DIAGRAM.md](docs/ER_DIAGRAM.md)):
 - `groups` → `items` → `bill_lines` / `stock_daybook` / `purchases` / `rate_changes`
-- `customers` → `vehicles`, `fleet_cards`, `bills`, `receipts`, `opening_balances`, `ledger_entries`
+- `customers` → `vehicles`, `bills`, `receipts`, `opening_balances`, `ledger_entries`
 - `users` → `bills`, `pending_transactions`, `audit_logs`, `shifts`
 - `bills` ⟷ `bill_lines` (1:N) — the legacy system had no bill header, only lines; PetroPro adds an
   explicit `bills` table carrying totals/payment/status

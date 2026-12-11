@@ -1,11 +1,13 @@
 import { db } from "../db/client.js";
 import type {
+  SaleType,
   TaxBillLineRow,
   TaxFigures,
   TaxItemRow,
   TaxPeriodRow,
   TaxRateFilter,
 } from "@petropro/shared-types";
+import { saleTypeClause } from "./saleTypes.js";
 
 /**
  * Petbill's "Tax Reports" menu, rebuilt from what survives of it. Petbill.exe's project file
@@ -69,8 +71,9 @@ const LIVE_BILLS = "b.status != 'cancelled' AND date(b.bill_date) BETWEEN ? AND 
 
 export const taxReportsRepo = {
   /** Day Tax Report / Daily GST Report: every matching bill line, in bill order. */
-  billLines(from: string, to: string, rate: TaxRateFilter): TaxBillLineRow[] {
+  billLines(from: string, to: string, rate: TaxRateFilter, saleType?: SaleType | null): TaxBillLineRow[] {
     const filter = rateClause(rate);
+    const sale = saleTypeClause(saleType);
     const rows = db
       .prepare(
         `SELECT b.bill_no, b.bill_number, b.bill_series, b.bill_date, b.payment_type, b.customer_code,
@@ -79,10 +82,10 @@ export const taxReportsRepo = {
          FROM bill_lines bl
          JOIN bills b ON b.bill_no = bl.bill_no
          LEFT JOIN items i ON i.code = bl.item_code
-         WHERE ${LIVE_BILLS} ${filter.sql}
+         WHERE ${LIVE_BILLS} ${filter.sql} ${sale.sql}
          ORDER BY date(b.bill_date), b.bill_number, b.bill_no, bl.id`,
       )
-      .all(from, to, ...filter.params) as unknown as (Omit<TaxBillLineRow, keyof TaxFigures> & RawFigures)[];
+      .all(from, to, ...filter.params, ...sale.params) as unknown as (Omit<TaxBillLineRow, keyof TaxFigures> & RawFigures)[];
     return rows.map(({ amount, tax_amount, ...line }) => ({
       ...line,
       bill_number: line.bill_number ?? null,
@@ -94,8 +97,9 @@ export const taxReportsRepo = {
 
   /** Daily ItemWise VAT Report / GST Item Wise Sales Report: one row per item and rate, in group
    *  then item order, so the page can subtotal each group as IWR11V did. */
-  items(from: string, to: string, rate: TaxRateFilter): TaxItemRow[] {
+  items(from: string, to: string, rate: TaxRateFilter, saleType?: SaleType | null): TaxItemRow[] {
     const filter = rateClause(rate);
+    const sale = saleTypeClause(saleType);
     const rows = db
       .prepare(
         `SELECT i.group_code, g.name AS group_name, bl.item_code, COALESCE(i.name, bl.item_code) AS item_name,
@@ -105,11 +109,11 @@ export const taxReportsRepo = {
          JOIN bills b ON b.bill_no = bl.bill_no
          LEFT JOIN items i ON i.code = bl.item_code
          LEFT JOIN groups g ON g.code = i.group_code
-         WHERE ${LIVE_BILLS} ${filter.sql}
+         WHERE ${LIVE_BILLS} ${filter.sql} ${sale.sql}
          GROUP BY i.group_code, bl.item_code, bl.tax_percent
          ORDER BY i.group_code, bl.item_code, bl.tax_percent`,
       )
-      .all(from, to, ...filter.params) as unknown as (Omit<TaxItemRow, keyof TaxFigures> & RawFigures)[];
+      .all(from, to, ...filter.params, ...sale.params) as unknown as (Omit<TaxItemRow, keyof TaxFigures> & RawFigures)[];
     return rows.map(({ amount, tax_amount, ...item }) => ({
       ...item,
       group_code: item.group_code ?? null,
@@ -121,8 +125,9 @@ export const taxReportsRepo = {
   },
 
   /** Periodic Tax Summary / Daywise GST Summary (`day`) and Yearly Tax Summary (`month`). */
-  periods(from: string, to: string, period: "day" | "month", rate: TaxRateFilter): TaxPeriodRow[] {
+  periods(from: string, to: string, period: "day" | "month", rate: TaxRateFilter, saleType?: SaleType | null): TaxPeriodRow[] {
     const filter = rateClause(rate);
+    const sale = saleTypeClause(saleType);
     const bucket = period === "day" ? "strftime('%Y-%m-%d', b.bill_date)" : "strftime('%Y-%m', b.bill_date)";
     const rows = db
       .prepare(
@@ -130,11 +135,11 @@ export const taxReportsRepo = {
                 SUM(bl.amount) AS amount, SUM(bl.tax_amount) AS tax_amount
          FROM bill_lines bl
          JOIN bills b ON b.bill_no = bl.bill_no
-         WHERE ${LIVE_BILLS} ${filter.sql}
+         WHERE ${LIVE_BILLS} ${filter.sql} ${sale.sql}
          GROUP BY bucket
          ORDER BY bucket`,
       )
-      .all(from, to, ...filter.params) as unknown as { bucket: string; bill_count: number; amount: number; tax_amount: number }[];
+      .all(from, to, ...filter.params, ...sale.params) as unknown as { bucket: string; bill_count: number; amount: number; tax_amount: number }[];
     return rows.map(({ bucket, bill_count, ...raw }) => ({ bucket, bill_count, ...figures(raw) }));
   },
 };

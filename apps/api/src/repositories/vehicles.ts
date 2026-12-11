@@ -3,7 +3,6 @@ import { db } from "../db/client.js";
 export interface Vehicle {
   vehicle_no: string;
   customer_code: string | null;
-  fleet_card: string | null;
 }
 
 export interface VehicleWithUsage extends Vehicle {
@@ -84,7 +83,7 @@ function backfillKeys(): void {
 function vehiclesWithUsage(): VehicleWithUsage[] {
   return db
     .prepare(
-      `SELECT v.vehicle_no, v.customer_code, v.fleet_card,
+      `SELECT v.vehicle_no, v.customer_code,
               COUNT(b.bill_no) AS bill_count, MAX(b.bill_date) AS last_bill_date
          FROM vehicles v LEFT JOIN bills b ON b.vehicle_no = v.vehicle_no
         GROUP BY v.vehicle_no`,
@@ -128,8 +127,7 @@ function foldInto(keep: string, merge: string[]): MergeResult {
 
   const result: MergeResult = { kept: keep, merged: others, bills: 0, pending_transactions: 0, mileage_entries: 0, orders: 0 };
   const owner = kept.customer_code ?? merged.find((v) => v.customer_code)?.customer_code ?? null;
-  const card = kept.fleet_card ?? merged.find((v) => v.fleet_card)?.fleet_card ?? null;
-  db.prepare("UPDATE vehicles SET customer_code = ?, fleet_card = ? WHERE vehicle_no = ?").run(owner, card, keep);
+  db.prepare("UPDATE vehicles SET customer_code = ? WHERE vehicle_no = ?").run(owner, keep);
   for (const no of others) {
     result.bills += Number(db.prepare("UPDATE bills SET vehicle_no = ? WHERE vehicle_no = ?").run(keep, no).changes);
     result.pending_transactions += Number(
@@ -137,7 +135,6 @@ function foldInto(keep: string, merge: string[]): MergeResult {
     );
     result.mileage_entries += Number(db.prepare("UPDATE mileage_log SET vehicle_no = ? WHERE vehicle_no = ?").run(keep, no).changes);
     result.orders += Number(db.prepare("UPDATE orders SET vehicle_no = ? WHERE vehicle_no = ?").run(keep, no).changes);
-    db.prepare("UPDATE fleet_cards SET vehicle_no = ? WHERE vehicle_no = ?").run(keep, no);
     // Remember the old number, and move any older aliases of it along, so it resolves to `keep`.
     db.prepare("UPDATE vehicle_aliases SET vehicle_no = ? WHERE vehicle_no = ?").run(keep, no);
     if (vehicleKey(no) !== vehicleKey(keep)) {
@@ -153,7 +150,7 @@ function foldInto(keep: string, merge: string[]): MergeResult {
 export const vehiclesRepo = {
   list(): Vehicle[] {
     return db
-      .prepare("SELECT vehicle_no, customer_code, fleet_card FROM vehicles ORDER BY vehicle_no")
+      .prepare("SELECT vehicle_no, customer_code FROM vehicles ORDER BY vehicle_no")
       .all() as unknown as Vehicle[];
   },
 
@@ -177,7 +174,7 @@ export const vehiclesRepo = {
     const limit = Math.min(Math.max(1, options.limit ?? 50), 500);
     const vehicles = db
       .prepare(
-        `SELECT vehicle_no, customer_code, fleet_card FROM vehicles ${clause}
+        `SELECT vehicle_no, customer_code FROM vehicles ${clause}
           ORDER BY ${key ? "instr(vehicle_key, ?) = 1 DESC," : ""} vehicle_no LIMIT ?`,
       )
       .all(...params, ...(key ? [key] : []), limit) as unknown as Vehicle[];
@@ -195,26 +192,26 @@ export const vehiclesRepo = {
     backfillKeys();
     const candidates = db
       .prepare(
-        `SELECT vehicle_no, customer_code, fleet_card, vehicle_key FROM vehicles
+        `SELECT vehicle_no, customer_code, vehicle_key FROM vehicles
           WHERE length(vehicle_key) BETWEEN ? AND ?`,
       )
       .all(key.length - 1, key.length + 1) as unknown as (Vehicle & { vehicle_key: string })[];
     const similar = candidates
       .filter((v) => oneEditApart(confusableKey(v.vehicle_key ?? vehicleKey(v.vehicle_no)), key))
       .slice(0, 3)
-      .map(({ vehicle_no, customer_code, fleet_card }) => ({ vehicle_no, customer_code, fleet_card }));
+      .map(({ vehicle_no, customer_code }) => ({ vehicle_no, customer_code }));
     return { match: null, similar };
   },
 
   listByCustomer(customerCode: string): Vehicle[] {
     return db
-      .prepare("SELECT vehicle_no, customer_code, fleet_card FROM vehicles WHERE customer_code = ? ORDER BY vehicle_no")
+      .prepare("SELECT vehicle_no, customer_code FROM vehicles WHERE customer_code = ? ORDER BY vehicle_no")
       .all(customerCode) as unknown as Vehicle[];
   },
 
   get(vehicleNo: string): Vehicle | undefined {
     return db
-      .prepare("SELECT vehicle_no, customer_code, fleet_card FROM vehicles WHERE vehicle_no = ?")
+      .prepare("SELECT vehicle_no, customer_code FROM vehicles WHERE vehicle_no = ?")
       .get(vehicleNo) as Vehicle | undefined;
   },
 
@@ -229,7 +226,7 @@ export const vehiclesRepo = {
     const key = vehicleKey(typed);
     const byKey = db
       .prepare(
-        `SELECT vehicle_no, customer_code, fleet_card FROM vehicles WHERE vehicle_key = ?
+        `SELECT vehicle_no, customer_code FROM vehicles WHERE vehicle_key = ?
           ORDER BY customer_code IS NULL, vehicle_no LIMIT 1`,
       )
       .get(key) as Vehicle | undefined;
@@ -241,10 +238,9 @@ export const vehiclesRepo = {
   },
 
   create(input: Vehicle): Vehicle {
-    db.prepare("INSERT INTO vehicles (vehicle_no, customer_code, fleet_card, vehicle_key) VALUES (?, ?, ?, ?)").run(
+    db.prepare("INSERT INTO vehicles (vehicle_no, customer_code, vehicle_key) VALUES (?, ?, ?)").run(
       input.vehicle_no,
       input.customer_code ?? null,
-      input.fleet_card ?? null,
       vehicleKey(input.vehicle_no),
     );
     return vehiclesRepo.get(input.vehicle_no) as Vehicle;
@@ -264,7 +260,7 @@ export const vehiclesRepo = {
       if (customerCode && !existing.customer_code) return vehiclesRepo.setOwner(existing.vehicle_no, customerCode) as Vehicle;
       return existing;
     }
-    return vehiclesRepo.create({ vehicle_no: vehicleKey(vehicleNo), customer_code: customerCode ?? null, fleet_card: null });
+    return vehiclesRepo.create({ vehicle_no: vehicleKey(vehicleNo), customer_code: customerCode ?? null });
   },
 
   /** Vehicle numbers that look like the same vehicle keyed in different ways, for the Vehicles
@@ -335,9 +331,8 @@ export const vehiclesRepo = {
     }
   },
 
-  /** Folds `merge` into `keep`: every bill, pending fuel entry, mileage entry, fleet card and
-   *  order on a merged number moves to the kept one, then the merged numbers are removed from
-   *  the master. The kept vehicle takes an owner/fleet card from a merged one only if it had none.
+  /** Folds `merge` into `keep`: every bill, pending fuel entry, mileage entry and order on a
+   *  merged number moves to the kept one, then the merged numbers are removed from the master. The kept vehicle takes an owner from a merged one only if it had none.
    *  One transaction — it all happens or none of it does. */
   merge(keep: string, merge: string[]): MergeResult {
     db.exec("BEGIN");

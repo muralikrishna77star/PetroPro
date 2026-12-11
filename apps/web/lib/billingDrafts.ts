@@ -15,7 +15,7 @@ export interface BillingDraftLine {
 export interface BillingDraft {
   id: string;
   savedAt: string;
-  paymentType: "cash" | "upi" | "card" | "credit" | "fleet_card";
+  paymentType: "cash" | "upi" | "card" | "credit";
   customerCode: string;
   vehicleNo: string;
   orderNo: string;

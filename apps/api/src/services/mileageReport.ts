@@ -42,7 +42,7 @@ export function getMileageReport(opts: MileageReportOptions): MileageReport {
        WHERE b.status != 'cancelled'
          AND date(b.bill_date) BETWEEN ? AND ?
          AND (? = '' OR b.customer_code = ?)
-         AND (? = 0 OR b.payment_type IN ('credit', 'fleet_card'))
+         AND (? = 0 OR b.payment_type = 'credit')
          AND (? = '' OR upper(b.vehicle_no) LIKE ? ESCAPE '\\')
        ORDER BY date(b.bill_date), b.bill_no, l.id`,
     )

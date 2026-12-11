@@ -225,7 +225,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     where: "Reports",
     intro: "Every report reads from the same bills, so the figures always agree with each other.",
     steps: [
-      "Choose a report: sales (item-wise, cashier-wise, group-wise, HSN-wise), Bill Register, vehicle-wise or fleet card sales, GST Summary, stock, purchases, Vehicle Mileage or Customer Statement (Credit).",
+      "Choose a report: sales (item-wise, cashier-wise, group-wise, HSN-wise), Bill Register, vehicle-wise sales, GST Summary, stock, purchases, Vehicle Mileage or Customer Statement (Credit). Sales, bill and tax reports can show one sale type only, such as Card sales.",
       "Choose the date range and, where offered, Day, Weekly, Monthly, Quarterly, Half Yearly or Yearly.",
       "Press Run report.",
       "For the GST Summary, press Download Excel to send to your accountant, or Print / PDF.",

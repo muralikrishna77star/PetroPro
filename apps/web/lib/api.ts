@@ -21,8 +21,6 @@ import type {
   CustomerStatement,
   CustomerStatementQuery,
   FinYear,
-  FleetCardSalesRow,
-  FleetStatus,
   Granularity,
   Group,
   GroupItemSalesRow,
@@ -31,6 +29,7 @@ import type {
   TaxBillLineRow,
   TaxItemRow,
   TaxPeriodRow,
+  SaleType,
   TaxRateFilter,
   HsnSalesRow,
   Item,
@@ -138,8 +137,6 @@ export type {
   CustomerStatement,
   CustomerStatementQuery,
   FinYear,
-  FleetCardSalesRow,
-  FleetStatus,
   Granularity,
   Group,
   GroupItemSalesRow,
@@ -148,6 +145,7 @@ export type {
   TaxBillLineRow,
   TaxItemRow,
   TaxPeriodRow,
+  SaleType,
   TaxRateFilter,
   HsnSalesRow,
   Item,
@@ -341,6 +339,13 @@ function statementParams(query: CustomerStatementQuery): URLSearchParams {
   if (query.vehicleNo) params.set("vehicle_no", query.vehicleNo);
   if (query.groupByVehicle) params.set("group_by_vehicle", "1");
   if (query.withOpening) params.set("with_opening", "1");
+  return params;
+}
+
+/** A report's query string, with `sale_type` only when one sale type is chosen. */
+function reportParams(values: Record<string, string>, saleType?: SaleType | null): URLSearchParams {
+  const params = new URLSearchParams(values);
+  if (saleType) params.set("sale_type", saleType);
   return params;
 }
 
@@ -559,15 +564,8 @@ export const api = {
       service_charge?: number;
       email?: string;
       phone?: string;
-      customer_type?: "credit" | "fleet";
-      repay_days?: number | null;
     },
   ) => request<Customer>("/customers", { method: "POST", token, body }),
-
-  /** A fleet customer's position before a Fleet Card sale of `amount`: owed, limit, oldest
-   *  unpaid bill, and why the sale would be refused (`blocked`, null when allowed). */
-  getFleetStatus: (token: string, code: string, amount = 0) =>
-    request<FleetStatus>(`/customers/${encodeURIComponent(code)}/fleet-status?amount=${amount}`, { token }),
 
   updateCustomer: (
     token: string,
@@ -583,8 +581,6 @@ export const api = {
       gst_no?: string | null;
       email?: string | null;
       joined_on?: string | null;
-      customer_type?: "credit" | "fleet";
-      repay_days?: number | null;
     },
   ) => request<Customer>(`/customers/${code}`, { method: "PUT", token, body }),
 
@@ -693,29 +689,27 @@ export const api = {
     from: string,
     to: string,
     granularity: Granularity,
+    saleType?: SaleType | null,
   ) =>
     request<(ItemSalesRow | CashierSalesRow | GroupSalesRow | GroupItemSalesRow | HsnSalesRow)[]>(
-      `/reports/sales?groupBy=${groupBy}&from=${from}&to=${to}&granularity=${granularity}`,
+      `/reports/sales?${reportParams({ groupBy, from, to, granularity }, saleType)}`,
       { token },
     ),
 
-  getBillRegister: (token: string, from: string, to: string, status?: string) => {
-    const params = new URLSearchParams({ from, to });
+  getBillRegister: (token: string, from: string, to: string, status?: string, saleType?: SaleType | null) => {
+    const params = reportParams({ from, to }, saleType);
     if (status) params.set("status", status);
     return request<Bill[]>(`/reports/bills?${params}`, { token });
   },
 
-  getVehicleSales: (token: string, from: string, to: string) =>
-    request<VehicleSalesRow[]>(`/reports/vehicles?from=${from}&to=${to}`, { token }),
+  getVehicleSales: (token: string, from: string, to: string, saleType?: SaleType | null) =>
+    request<VehicleSalesRow[]>(`/reports/vehicles?${reportParams({ from, to }, saleType)}`, { token }),
 
-  getFleetCardSales: (token: string, from: string, to: string) =>
-    request<FleetCardSalesRow[]>(`/reports/fleet-cards?from=${from}&to=${to}`, { token }),
+  getGstSummary: (token: string, from: string, to: string, granularity: Granularity, saleType?: SaleType | null) =>
+    request<GstSummaryRow[]>(`/reports/gst?${reportParams({ from, to, granularity }, saleType)}`, { token }),
 
-  getGstSummary: (token: string, from: string, to: string, granularity: Granularity) =>
-    request<GstSummaryRow[]>(`/reports/gst?from=${from}&to=${to}&granularity=${granularity}`, { token }),
-
-  gstExcelUrl: (from: string, to: string, granularity: Granularity) =>
-    `${API_URL}/reports/gst.xlsx?from=${from}&to=${to}&granularity=${granularity}`,
+  gstExcelUrl: (from: string, to: string, granularity: Granularity, saleType?: SaleType | null) =>
+    `${API_URL}/reports/gst.xlsx?${reportParams({ from, to, granularity }, saleType)}`,
 
   /** Petbill's Tax Reports menu: `bills` Day Tax Report, `items` Item-wise, `daily` Periodic
    *  (day-wise) and `monthly` Yearly (month-wise) summaries. */
@@ -725,14 +719,20 @@ export const api = {
     from: string,
     to: string,
     rate: TaxRateFilter,
+    saleType?: SaleType | null,
   ) =>
     request<K extends "bills" ? TaxBillLineRow[] : K extends "items" ? TaxItemRow[] : TaxPeriodRow[]>(
-      `/reports/tax/${kind}?${new URLSearchParams({ from, to, rate: String(rate) })}`,
+      `/reports/tax/${kind}?${reportParams({ from, to, rate: String(rate) }, saleType)}`,
       { token },
     ),
 
-  taxExcelUrl: (kind: "bills" | "items" | "daily" | "monthly", from: string, to: string, rate: TaxRateFilter) =>
-    `${API_URL}/reports/tax/${kind}.xlsx?${new URLSearchParams({ from, to, rate: String(rate) })}`,
+  taxExcelUrl: (
+    kind: "bills" | "items" | "daily" | "monthly",
+    from: string,
+    to: string,
+    rate: TaxRateFilter,
+    saleType?: SaleType | null,
+  ) => `${API_URL}/reports/tax/${kind}.xlsx?${reportParams({ from, to, rate: String(rate) }, saleType)}`,
 
   getTenant: (token: string) => request<Tenant>("/tenant", { token }),
 

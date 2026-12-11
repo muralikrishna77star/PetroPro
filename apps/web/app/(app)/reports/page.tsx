@@ -17,7 +17,7 @@ import {
   type PurchaseGroupItemRow,
   type Bill,
   type VehicleSalesRow,
-  type FleetCardSalesRow,
+  type SaleType,
   type TaxRateFilter,
   type StockRow,
   type StockSummaryRow,
@@ -31,6 +31,7 @@ import {
 import { useRequireSession } from "@/lib/useSession";
 import { toAfterFrom } from "@/lib/dateRange";
 import { billLabel } from "@/lib/billNumber";
+import { SALE_TYPE_LABELS, saleTypeLabel } from "@/lib/saleTypes";
 import { MileageTotals } from "@/components/MileageTotals";
 import { Card } from "@/components/Card";
 
@@ -41,7 +42,6 @@ type ReportType =
   | "sales-hsn"
   | "bills"
   | "vehicles"
-  | "fleet-cards"
   | "gst"
   | "tax-bills"
   | "tax-items"
@@ -61,7 +61,6 @@ const REPORT_LABELS: Record<ReportType, string> = {
   "sales-hsn": "Sales — HSN-wise",
   bills: "Bill Register",
   vehicles: "Vehicle-wise Sales",
-  "fleet-cards": "Fleet Card Sales",
   gst: "GST Summary (rate-wise)",
   "tax-bills": "Day Tax / Daily GST Report (bill-wise)",
   "tax-items": "Item-wise Tax / GST Report",
@@ -91,6 +90,10 @@ const TAX_REPORTS: ReportType[] = ["tax-items", "tax-bills", "tax-daily", "tax-y
 const TAX_KIND = { "tax-bills": "bills", "tax-items": "items", "tax-daily": "daily", "tax-yearly": "monthly" } as const;
 type TaxReportType = keyof typeof TAX_KIND;
 const isTaxReport = (t: ReportType): t is TaxReportType => t in TAX_KIND;
+
+/** Reports drawn from bills, which the Sale type filter (Cash / Credit / Card / UPI) applies to. */
+const hasSaleTypeFilter = (t: ReportType): boolean =>
+  t.startsWith("sales-") || t === "bills" || t === "vehicles" || t === "gst" || isTaxReport(t);
 
 /** The financial year (April to March) a date falls in, by its starting year. */
 function finYearOf(date: string): number {
@@ -122,6 +125,8 @@ export default function ReportsPage() {
   const [vehicleReport, setVehicleReport] = useState<MileageReport | null>(null);
   // Petbill's "VAT %" prompt: 0 there meant every taxed line, which is "taxable" here.
   const [taxRate, setTaxRate] = useState<string>("taxable");
+  // "" is every sale type.
+  const [saleTypeChoice, setSaleTypeChoice] = useState<SaleType | "">("");
   const [finYear, setFinYear] = useState<number>(finYearOf(todayStr()));
   const [vehicleMatch, setVehicleMatch] = useState<"exact" | "contains">("exact");
   const [error, setError] = useState<string | null>(null);
@@ -153,6 +158,7 @@ export default function ReportsPage() {
   // Yearly Tax Summary asks for a financial year, as Petbill's did, rather than two dates.
   const range = isYearly ? { from: `${finYear}-04-01`, to: `${finYear + 1}-03-31` } : { from, to };
   const rateFilter: TaxRateFilter = taxRate === "taxable" || taxRate === "all" ? taxRate : Number(taxRate);
+  const saleType: SaleType | null = hasSaleTypeFilter(reportType) && saleTypeChoice ? saleTypeChoice : null;
   // The rates items actually carry, plus 0 for petrol/diesel (outside GST).
   const taxRates = [...new Set([0, ...items.map((i) => i.tax_percent)])].sort((a, b) => a - b);
   const currentFinYear = finYearOf(todayStr());
@@ -172,31 +178,28 @@ export default function ReportsPage() {
     try {
       switch (reportType) {
         case "sales-item":
-          setRows(await api.getSalesReport(session.token, "item", from, to, granularity));
+          setRows(await api.getSalesReport(session.token, "item", from, to, granularity, saleType));
           break;
         case "sales-cashier":
-          setRows(await api.getSalesReport(session.token, "cashier", from, to, granularity));
+          setRows(await api.getSalesReport(session.token, "cashier", from, to, granularity, saleType));
           break;
         case "sales-group":
-          setRows(await api.getSalesReport(session.token, "group-items", from, to, granularity));
+          setRows(await api.getSalesReport(session.token, "group-items", from, to, granularity, saleType));
           break;
         case "sales-hsn":
-          setRows(await api.getSalesReport(session.token, "hsn", from, to, granularity));
+          setRows(await api.getSalesReport(session.token, "hsn", from, to, granularity, saleType));
           break;
         case "purchases-group":
           setRows(await api.getPurchasesByGroup(session.token, from, to, granularity));
           break;
         case "bills":
-          setRows(await api.getBillRegister(session.token, from, to));
+          setRows(await api.getBillRegister(session.token, from, to, undefined, saleType));
           break;
         case "vehicles":
-          setRows(await api.getVehicleSales(session.token, from, to));
-          break;
-        case "fleet-cards":
-          setRows(await api.getFleetCardSales(session.token, from, to));
+          setRows(await api.getVehicleSales(session.token, from, to, saleType));
           break;
         case "gst":
-          setRows(await api.getGstSummary(session.token, from, to, granularity));
+          setRows(await api.getGstSummary(session.token, from, to, granularity, saleType));
           break;
         case "tax-bills":
         case "tax-items":
@@ -207,7 +210,7 @@ export default function ReportsPage() {
             setRows([]);
             return;
           }
-          setRows(await api.getTaxReport(session.token, TAX_KIND[reportType], range.from, range.to, rateFilter));
+          setRows(await api.getTaxReport(session.token, TAX_KIND[reportType], range.from, range.to, rateFilter, saleType));
           break;
         case "stock-summary":
           setRows(await api.getStockSummary(session.token, from, to, granularity, itemCode || undefined));
@@ -362,6 +365,28 @@ export default function ReportsPage() {
             </div>
           )}
 
+          {hasSaleTypeFilter(reportType) && (
+            <div>
+              <label htmlFor="sale-type" className="mb-1 block text-xs font-medium text-fg-muted">Sale type</label>
+              <select
+                id="sale-type"
+                className="rounded-lg border border-border px-3 py-1.5 text-sm  bg-bg-elevated"
+                value={saleTypeChoice}
+                onChange={(e) => {
+                  setSaleTypeChoice(e.target.value as SaleType | "");
+                  setRows([]);
+                }}
+              >
+                <option value="">All sales</option>
+                {(Object.keys(SALE_TYPE_LABELS) as SaleType[]).map((t) => (
+                  <option key={t} value={t}>
+                    {SALE_TYPE_LABELS[t]} only
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {needsGranularity && (
             <div>
               <label className="mb-1 block text-xs font-medium text-fg-muted">Granularity</label>
@@ -467,9 +492,9 @@ export default function ReportsPage() {
             <button
               onClick={() =>
                 downloadAuthed(
-                  api.gstExcelUrl(from, to, granularity),
+                  api.gstExcelUrl(from, to, granularity, saleType),
                   session.token,
-                  `gst-summary-${from}-to-${to}.xlsx`,
+                  `gst-summary-${from}-to-${to}${saleType ? `-${saleType}` : ""}.xlsx`,
                 ).catch(() => setError("Couldn't download the Excel file"))
               }
               className="rounded-lg border border-border px-3 py-1.5 text-sm "
@@ -482,9 +507,9 @@ export default function ReportsPage() {
             <button
               onClick={() =>
                 downloadAuthed(
-                  api.taxExcelUrl(TAX_KIND[reportType], range.from, range.to, rateFilter),
+                  api.taxExcelUrl(TAX_KIND[reportType], range.from, range.to, rateFilter, saleType),
                   session.token,
-                  `${reportType}-${range.from}-to-${range.to}.xlsx`,
+                  `${reportType}-${range.from}-to-${range.to}${saleType ? `-${saleType}` : ""}.xlsx`,
                 ).catch(() => setError("Couldn't download the Excel file"))
               }
               className="rounded-lg border border-border px-3 py-1.5 text-sm "
@@ -656,8 +681,16 @@ function ReportTable({ reportType, rows, items }: { reportType: ReportType; rows
       const data = rows as Bill[];
       return (
         <Table
-          headers={["Bill #", "Date", "Vehicle", "Customer", "Total", "Status"]}
-          rows={data.map((b) => [billLabel(b), b.bill_date, b.vehicle_no ?? "—", b.customer_code ?? "—", money(b.grand_total), b.status])}
+          headers={["Bill #", "Date", "Sale type", "Vehicle", "Customer", "Total", "Status"]}
+          rows={data.map((b) => [
+            billLabel(b),
+            b.bill_date,
+            saleTypeLabel(b.payment_type),
+            b.vehicle_no ?? "—",
+            b.customer_code ?? "—",
+            money(b.grand_total),
+            b.status,
+          ])}
         />
       );
     }
@@ -667,15 +700,6 @@ function ReportTable({ reportType, rows, items }: { reportType: ReportType; rows
         <Table
           headers={["Vehicle", "Bills", "Amount"]}
           rows={data.map((r) => [r.vehicle_no, r.bill_count, money(r.amount)])}
-        />
-      );
-    }
-    case "fleet-cards": {
-      const data = rows as FleetCardSalesRow[];
-      return (
-        <Table
-          headers={["Fleet card", "Bills", "Amount"]}
-          rows={data.map((r) => [r.fleet_card, r.bill_count, money(r.amount)])}
         />
       );
     }

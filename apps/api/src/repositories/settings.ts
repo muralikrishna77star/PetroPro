@@ -6,7 +6,6 @@ import { db } from "../db/client.js";
  *  than 0/1 to keep a 1:1 mapping with the DBF source. */
 export const SETTINGS_KEYS = [
   "KEROSENE",
-  "FLEETCARDENTRY",
   "PRINTTESTMODE",
   "PRINTSPECIALCHARACTERS",
   "BILLENTRY",

@@ -9,8 +9,6 @@ import {
   decryptCustomerPassword,
   encryptCustomerPassword,
 } from "../services/customerPasswords.js";
-import { fleetStatus } from "../services/fleetCards.js";
-import { businessDateRepo } from "../repositories/businessDate.js";
 
 function generateTempPassword(): string {
   return crypto.randomBytes(6).toString("hex");
@@ -26,20 +24,6 @@ export default async function customerRoutes(fastify: FastifyInstance) {
       const customer = customersRepo.get(request.params.code);
       if (!customer) return reply.code(404).send({ error: "Customer not found" });
       return customer;
-    },
-  );
-
-  // Billing shows a fleet customer's position before a Fleet Card sale: what they owe, their
-  // limit and repay days, the oldest unpaid Fleet Card bill, and why a sale of `amount` would be
-  // refused (services/fleetCards.ts).
-  fastify.get<{ Params: { code: string }; Querystring: { amount?: string } }>(
-    "/customers/:code/fleet-status",
-    { preHandler: fastify.authenticate },
-    async (request, reply) => {
-      const customer = customersRepo.get(request.params.code);
-      if (!customer) return reply.code(404).send({ error: "Customer not found" });
-      const amount = Number(request.query.amount ?? 0) || 0;
-      return fleetStatus(customer, businessDateRepo.get(), amount);
     },
   );
 

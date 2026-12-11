@@ -1,6 +1,8 @@
 import { db } from "../db/client.js";
 import type { Bill } from "./bills.js";
+import type { SaleType } from "@petropro/shared-types";
 import { splitGst } from "./taxReports.js";
+import { saleTypeClause } from "./saleTypes.js";
 
 export type Granularity = "day" | "week" | "month" | "quarter" | "half-year" | "year";
 
@@ -79,12 +81,6 @@ export interface VehicleSalesRow {
   amount: number;
 }
 
-export interface FleetCardSalesRow {
-  fleet_card: string;
-  bill_count: number;
-  amount: number;
-}
-
 export interface GstSummaryRow {
   bucket: string;
   tax_percent: number;
@@ -121,8 +117,9 @@ export interface PurchaseGroupItemRow {
 }
 
 export const reportsRepo = {
-  salesByItem(from: string, to: string, granularity: Granularity): ItemSalesRow[] {
+  salesByItem(from: string, to: string, granularity: Granularity, saleType?: SaleType | null): ItemSalesRow[] {
     const bucket = bucketExpr("b.bill_date", granularity);
+    const sale = saleTypeClause(saleType);
     return db
       .prepare(
         `SELECT ${bucket} AS bucket, bl.item_code, i.name AS item_name,
@@ -130,30 +127,32 @@ export const reportsRepo = {
          FROM bill_lines bl
          JOIN bills b ON b.bill_no = bl.bill_no
          JOIN items i ON i.code = bl.item_code
-         WHERE b.status != 'cancelled' AND date(b.bill_date) BETWEEN ? AND ?
+         WHERE b.status != 'cancelled' AND date(b.bill_date) BETWEEN ? AND ? ${sale.sql}
          GROUP BY bl.item_code, bucket
          ORDER BY bucket, bl.item_code`,
       )
-      .all(from, to) as unknown as ItemSalesRow[];
+      .all(from, to, ...sale.params) as unknown as ItemSalesRow[];
   },
 
-  salesByCashier(from: string, to: string, granularity: Granularity): CashierSalesRow[] {
+  salesByCashier(from: string, to: string, granularity: Granularity, saleType?: SaleType | null): CashierSalesRow[] {
     const bucket = bucketExpr("b.bill_date", granularity);
+    const sale = saleTypeClause(saleType);
     return db
       .prepare(
         `SELECT ${bucket} AS bucket, b.user_id, u.name AS cashier_name,
                 COUNT(*) AS bill_count, SUM(b.grand_total) AS amount
          FROM bills b
          JOIN users u ON u.user_id = b.user_id
-         WHERE b.status != 'cancelled' AND date(b.bill_date) BETWEEN ? AND ?
+         WHERE b.status != 'cancelled' AND date(b.bill_date) BETWEEN ? AND ? ${sale.sql}
          GROUP BY b.user_id, bucket
          ORDER BY bucket, b.user_id`,
       )
-      .all(from, to) as unknown as CashierSalesRow[];
+      .all(from, to, ...sale.params) as unknown as CashierSalesRow[];
   },
 
-  salesByGroup(from: string, to: string, granularity: Granularity): GroupSalesRow[] {
+  salesByGroup(from: string, to: string, granularity: Granularity, saleType?: SaleType | null): GroupSalesRow[] {
     const bucket = bucketExpr("b.bill_date", granularity);
+    const sale = saleTypeClause(saleType);
     return db
       .prepare(
         `SELECT ${bucket} AS bucket, i.group_code, g.name AS group_name,
@@ -162,15 +161,16 @@ export const reportsRepo = {
          JOIN bills b ON b.bill_no = bl.bill_no
          JOIN items i ON i.code = bl.item_code
          LEFT JOIN groups g ON g.code = i.group_code
-         WHERE b.status != 'cancelled' AND date(b.bill_date) BETWEEN ? AND ?
+         WHERE b.status != 'cancelled' AND date(b.bill_date) BETWEEN ? AND ? ${sale.sql}
          GROUP BY i.group_code, bucket
          ORDER BY bucket, i.group_code`,
       )
-      .all(from, to) as unknown as GroupSalesRow[];
+      .all(from, to, ...sale.params) as unknown as GroupSalesRow[];
   },
 
-  salesByGroupItems(from: string, to: string, granularity: Granularity): GroupItemSalesRow[] {
+  salesByGroupItems(from: string, to: string, granularity: Granularity, saleType?: SaleType | null): GroupItemSalesRow[] {
     const bucket = bucketExpr("b.bill_date", granularity);
+    const sale = saleTypeClause(saleType);
     return db
       .prepare(
         `SELECT ${bucket} AS bucket, i.group_code, g.name AS group_name, bl.item_code, i.name AS item_name,
@@ -179,16 +179,17 @@ export const reportsRepo = {
          JOIN bills b ON b.bill_no = bl.bill_no
          JOIN items i ON i.code = bl.item_code
          LEFT JOIN groups g ON g.code = i.group_code
-         WHERE b.status != 'cancelled' AND date(b.bill_date) BETWEEN ? AND ?
+         WHERE b.status != 'cancelled' AND date(b.bill_date) BETWEEN ? AND ? ${sale.sql}
          GROUP BY i.group_code, bl.item_code, bucket
          ORDER BY bucket, i.group_code, bl.item_code`,
       )
-      .all(from, to) as unknown as GroupItemSalesRow[];
+      .all(from, to, ...sale.params) as unknown as GroupItemSalesRow[];
   },
 
   /** GST HSN summary — GSTR-1's HSN-wise table groups by HSN code rather than tax rate. */
-  salesByHsn(from: string, to: string, granularity: Granularity): HsnSalesRow[] {
+  salesByHsn(from: string, to: string, granularity: Granularity, saleType?: SaleType | null): HsnSalesRow[] {
     const bucket = bucketExpr("b.bill_date", granularity);
+    const sale = saleTypeClause(saleType);
     return db
       .prepare(
         `SELECT ${bucket} AS bucket, i.hsn_code,
@@ -199,52 +200,38 @@ export const reportsRepo = {
          FROM bill_lines bl
          JOIN bills b ON b.bill_no = bl.bill_no
          JOIN items i ON i.code = bl.item_code
-         WHERE b.status != 'cancelled' AND date(b.bill_date) BETWEEN ? AND ?
+         WHERE b.status != 'cancelled' AND date(b.bill_date) BETWEEN ? AND ? ${sale.sql}
          GROUP BY i.hsn_code, bucket
          ORDER BY bucket, i.hsn_code`,
       )
-      .all(from, to) as unknown as HsnSalesRow[];
+      .all(from, to, ...sale.params) as unknown as HsnSalesRow[];
   },
 
   /** Bill register — the "bill-wise" report is simply the filtered list of bills for a period. */
-  billRegister(from: string, to: string, status?: string): Bill[] {
-    if (status) {
-      return db
-        .prepare("SELECT * FROM bills WHERE date(bill_date) BETWEEN ? AND ? AND status = ? ORDER BY bill_date")
-        .all(from, to, status) as unknown as Bill[];
-    }
+  billRegister(from: string, to: string, status?: string, saleType?: SaleType | null): Bill[] {
+    const sale = saleTypeClause(saleType, "");
+    const statusSql = status ? "AND status = ?" : "";
     return db
-      .prepare("SELECT * FROM bills WHERE date(bill_date) BETWEEN ? AND ? ORDER BY bill_date")
-      .all(from, to) as unknown as Bill[];
+      .prepare(`SELECT * FROM bills WHERE date(bill_date) BETWEEN ? AND ? ${statusSql} ${sale.sql} ORDER BY bill_date`)
+      .all(from, to, ...(status ? [status] : []), ...sale.params) as unknown as Bill[];
   },
 
-  vehicleSales(from: string, to: string): VehicleSalesRow[] {
+  vehicleSales(from: string, to: string, saleType?: SaleType | null): VehicleSalesRow[] {
+    const sale = saleTypeClause(saleType, "");
     return db
       .prepare(
         `SELECT vehicle_no, COUNT(*) AS bill_count, SUM(grand_total) AS amount
          FROM bills
-         WHERE status != 'cancelled' AND vehicle_no IS NOT NULL AND date(bill_date) BETWEEN ? AND ?
+         WHERE status != 'cancelled' AND vehicle_no IS NOT NULL AND date(bill_date) BETWEEN ? AND ? ${sale.sql}
          GROUP BY vehicle_no
          ORDER BY amount DESC`,
       )
-      .all(from, to) as unknown as VehicleSalesRow[];
+      .all(from, to, ...sale.params) as unknown as VehicleSalesRow[];
   },
 
-  fleetCardSales(from: string, to: string): FleetCardSalesRow[] {
-    return db
-      .prepare(
-        `SELECT v.fleet_card AS fleet_card, COUNT(*) AS bill_count, SUM(b.grand_total) AS amount
-         FROM bills b
-         JOIN vehicles v ON v.vehicle_no = b.vehicle_no
-         WHERE v.fleet_card IS NOT NULL AND b.status != 'cancelled' AND date(b.bill_date) BETWEEN ? AND ?
-         GROUP BY v.fleet_card
-         ORDER BY amount DESC`,
-      )
-      .all(from, to) as unknown as FleetCardSalesRow[];
-  },
-
-  gstSummary(from: string, to: string, granularity: Granularity): GstSummaryRow[] {
+  gstSummary(from: string, to: string, granularity: Granularity, saleType?: SaleType | null): GstSummaryRow[] {
     const bucket = bucketExpr("b.bill_date", granularity);
+    const sale = saleTypeClause(saleType);
     const rows = db
       .prepare(
         `SELECT ${bucket} AS bucket, bl.tax_percent,
@@ -253,11 +240,11 @@ export const reportsRepo = {
                 SUM(bl.amount) AS total
          FROM bill_lines bl
          JOIN bills b ON b.bill_no = bl.bill_no
-         WHERE b.status != 'cancelled' AND date(b.bill_date) BETWEEN ? AND ?
+         WHERE b.status != 'cancelled' AND date(b.bill_date) BETWEEN ? AND ? ${sale.sql}
          GROUP BY bucket, bl.tax_percent
          ORDER BY bucket, bl.tax_percent`,
       )
-      .all(from, to) as unknown as Omit<GstSummaryRow, "cgst" | "sgst">[];
+      .all(from, to, ...sale.params) as unknown as Omit<GstSummaryRow, "cgst" | "sgst">[];
     const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
     return rows.map((r) => {
       const tax = round2(r.tax_amount);

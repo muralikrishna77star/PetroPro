@@ -17,7 +17,7 @@ import { analyze, parseLegacyFilename, type LegacyFilePeriod } from "./legacyImp
 
 /**
  * Refresh from a whole Petbill (FoxPro) work folder: brings the masters up to date (groups, items,
- * customers with their dues, vehicles and fleet cards, users with their Petbill passwords, the
+ * customers with their dues, vehicles, users with their Petbill passwords, the
  * station's name), then REPLACES every transaction PetroPro holds from `from` onward — bills,
  * stock day-book, purchases, receipts and mileage — with Petbill's, up to Petbill's own business
  * date (DATESTAT.DBF).
@@ -311,15 +311,13 @@ function refreshCustomers(dir: string): MasterChange {
   return c;
 }
 
-/** VEH_DET.DBF holds both vehicles and fleet cards, with the same vehicle and card on many rows;
- *  the first row for each is the one that counts, as in the original import (dbf/import.ts). A
- *  number already on file — however Petbill spaced it, or merged into another on the Vehicles
+/** VEH_DET.DBF lists vehicles, the same vehicle often on many rows (once per fleet card, which
+ *  PetroPro doesn't keep); the first row for each is the one that counts, as in the original
+ *  import (dbf/import.ts). A number already on file — however Petbill spaced it, or merged into another on the Vehicles
  *  screen — is matched rather than added again, and takes Petbill's owner. */
-function refreshVehicles(dir: string): { vehicles: MasterChange; cards: MasterChange } {
+function refreshVehicles(dir: string): MasterChange {
   const vehicles = change("Vehicles");
-  const cards = change("Fleet cards");
   const seenVehicles = new Set<string>();
-  const seenCards = new Set<string>();
   for (const row of readDbfRows(path.join(dir, "VEH_DET.DBF"))) {
     const raw = str(row, "VEH_NO");
     if (!vehicleKey(raw)) {
@@ -331,34 +329,15 @@ function refreshVehicles(dir: string): { vehicles: MasterChange; cards: MasterCh
     const customer = str(row, "CUST_CODE") || null;
     const owner = customer && customersRepo.get(customer) ? customer : null;
     const onFile = vehiclesRepo.resolve(raw);
-    let vehicleNo: string;
     if (!onFile) {
-      vehicleNo = vehiclesRepo.create({ vehicle_no: vehicleKey(raw), customer_code: owner, fleet_card: null }).vehicle_no;
+      vehiclesRepo.create({ vehicle_no: vehicleKey(raw), customer_code: owner });
       vehicles.added++;
-    } else {
-      vehicleNo = onFile.vehicle_no;
-      if (owner && onFile.customer_code !== owner) {
-        vehiclesRepo.setOwner(vehicleNo, owner);
-        vehicles.updated++;
-      } else vehicles.unchanged++;
-    }
-
-    const card = str(row, "FLEETCARD") || null;
-    if (!card || seenCards.has(card)) continue;
-    seenCards.add(card);
-    const existingCard = db.prepare("SELECT customer_code, vehicle_no FROM fleet_cards WHERE card_no = ?").get(card) as
-      | { customer_code: string | null; vehicle_no: string | null }
-      | undefined;
-    if (!existingCard) {
-      db.prepare("INSERT INTO fleet_cards (card_no, customer_code, vehicle_no) VALUES (?, ?, ?)").run(card, owner, vehicleNo);
-      cards.added++;
-    } else if (existingCard.customer_code !== owner || existingCard.vehicle_no !== vehicleNo) {
-      db.prepare("UPDATE fleet_cards SET customer_code = ?, vehicle_no = ? WHERE card_no = ?").run(owner, vehicleNo, card);
-      cards.updated++;
-    } else cards.unchanged++;
-    db.prepare("UPDATE vehicles SET fleet_card = ? WHERE vehicle_no = ? AND fleet_card IS NULL").run(card, vehicleNo);
+    } else if (owner && onFile.customer_code !== owner) {
+      vehiclesRepo.setOwner(onFile.vehicle_no, owner);
+      vehicles.updated++;
+    } else vehicles.unchanged++;
   }
-  return { vehicles, cards };
+  return vehicles;
 }
 
 /** HEADINGS.DBF + SETTINGS.DBF's GSTNO: the station's name, address and GST number. The payment QR
@@ -591,8 +570,7 @@ export function runLegacyRefresh({ session, from, userId, commit }: RefreshOptio
   db.exec("BEGIN");
   try {
     report.masters.push(refreshGroups(dir), refreshItems(dir), refreshCustomers(dir));
-    const { vehicles, cards } = refreshVehicles(dir);
-    report.masters.push(vehicles, cards, refreshTenant(dir));
+    report.masters.push(refreshVehicles(dir), refreshTenant(dir));
     refreshUsers(dir, userId, report);
 
     report.removed = clearPeriod(from);

@@ -61,12 +61,16 @@ Credit / fleet customers.
 | GSTNO        | C20    | gst_no        |       |
 
 ### VEH_DET (`VEH_DET.DBF`) → `vehicles`
-Vehicle registry (≈109k rows). Links a vehicle to a customer & optional fleet card.
+Vehicle registry (≈109k rows). Links a vehicle to a customer. `FLEETCARD` is not imported: PetroPro
+has no fleet card facility (removed 2026-12-11; card sales are ordinary Card bills, see below).
 
 | CUST_CODE C5 (FK) | VEH_NO C13 (PK) | FLEETCARD C16 |
 
-### FLEETCARD (`FLEETCARD.DBF`) → `fleet_cards`
+### FLEETCARD (`FLEETCARD.DBF`) → not imported
 | CUST_CODE C5 (FK) | VEH_NO C13 |
+
+Databases made before 2026-12-11 still hold a `fleet_cards` table and a `vehicles.fleet_card`
+column from earlier imports; nothing reads or writes them.
 
 ---
 
@@ -89,7 +93,8 @@ admin menu bars with `skip for member=2`). Attendant is a new role introduced by
 
 ### SETTINGS (`SETTINGS.DBF`) → `settings` (key/value)
 Known keys: `VERSION`, `KEROSENE`, `FLEETCARDENTRY`, `PRINTTESTMODE`, `PRINTSPECIALCHARACTERS`,
-`BILLENTRY`, `WORKINGPATH`, `GSTNO`, `GSTNAMEADD`.
+`BILLENTRY`, `WORKINGPATH`, `GSTNO`, `GSTNAMEADD`. PetroPro doesn't offer `FLEETCARDENTRY` (no
+fleet card facility).
 
 ### HEADINGS (`HEADINGS.DBF`) → `company_profile`
 | CNAME C40 (company) | ADDR1 C50 | ADDR2 C50 | ADDLINE C40 | (+ GSTNO from settings) |

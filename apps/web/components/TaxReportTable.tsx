@@ -3,6 +3,7 @@
 import { Fragment, type ReactNode } from "react";
 import type { GstSummaryRow, TaxBillLineRow, TaxItemRow, TaxPeriodRow } from "@/lib/api";
 import { billLabel } from "@/lib/billNumber";
+import { saleTypeLabel } from "@/lib/saleTypes";
 
 /** The five figures every tax report row ends with. */
 interface Figures {
@@ -98,15 +99,16 @@ export function TaxReportTable({ kind, rows }: { kind: TaxReportKind; rows: unkn
       const data = rows as TaxBillLineRow[];
       return (
         <TaxTable
-          headers={["Date", "Bill", "Item", "HSN", "Qty", "Basic rate", "Tax %", "Net rate"]}
-          leadingRight={[4, 5, 6, 7]}
+          headers={["Date", "Bill", "Sale type", "Item", "HSN", "Qty", "Basic rate", "Tax %", "Net rate"]}
+          leadingRight={[5, 6, 7, 8]}
           totals={sum(data)}
-          totalLabelSpan={8}
+          totalLabelSpan={9}
         >
           {data.map((r, i) => (
             <tr key={`${r.bill_no}-${i}`} className="border-b border-border">
               <td className="py-1.5 pr-4 whitespace-nowrap">{r.bill_date.slice(0, 10)}</td>
               <td className="py-1.5 pr-4 whitespace-nowrap">{billLabel(r)}</td>
+              <td className="py-1.5 pr-4">{saleTypeLabel(r.payment_type)}</td>
               <td className="py-1.5 pr-4">{r.item_name}</td>
               <td className="py-1.5 pr-4">{r.hsn_code ?? "—"}</td>
               <td className="py-1.5 pr-4 text-right tabular-nums">{r.qty}</td>

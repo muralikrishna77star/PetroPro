@@ -174,7 +174,6 @@ function TenantSection({ token }: { token: string }) {
 
 const FLAG_LABELS: Record<SettingKey, { label: string; hint: string }> = {
   KEROSENE: { label: "Kerosene handling", hint: "Legacy key: KEROSENE" },
-  FLEETCARDENTRY: { label: "Fleet Card sales", hint: "Offers Fleet Card in Billing: short-term credit for fleet customers, counted as cash in reports. Legacy key: FLEETCARDENTRY" },
   PRINTTESTMODE: { label: "Print test mode", hint: "Legacy key: PRINTTESTMODE" },
   PRINTSPECIALCHARACTERS: { label: "Print special characters", hint: "Legacy key: PRINTSPECIALCHARACTERS" },
   BILLENTRY: { label: "Bill entry", hint: "Legacy key: BILLENTRY" },

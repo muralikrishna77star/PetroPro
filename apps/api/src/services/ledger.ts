@@ -31,10 +31,10 @@ export function getCustomerLedger(customerCode: string, from?: string, to?: stri
 
   const bills = db
     .prepare(
-      `SELECT bill_no, COALESCE(bill_number, bill_no) AS bill_number, bill_date, grand_total, payment_type FROM bills
-       WHERE customer_code = ? AND payment_type IN ('credit', 'fleet_card') AND status != 'cancelled'`,
+      `SELECT bill_no, COALESCE(bill_number, bill_no) AS bill_number, bill_date, grand_total FROM bills
+       WHERE customer_code = ? AND payment_type = 'credit' AND status != 'cancelled'`,
     )
-    .all(customerCode) as unknown as { bill_no: number; bill_number: number; bill_date: string; grand_total: number; payment_type: string }[];
+    .all(customerCode) as unknown as { bill_no: number; bill_number: number; bill_date: string; grand_total: number }[];
 
   const receipts = db
     .prepare("SELECT rec_no, rec_date, amount FROM receipts WHERE customer_code = ?")
@@ -53,7 +53,7 @@ export function getCustomerLedger(customerCode: string, from?: string, to?: stri
       date: b.bill_date,
       type: "bill" as const,
       ref: b.bill_no,
-      description: `${b.payment_type === "fleet_card" ? "Fleet Card" : "Credit"} bill #${b.bill_number}`,
+      description: `Credit bill #${b.bill_number}`,
       debit: b.grand_total,
       credit: 0,
     })),

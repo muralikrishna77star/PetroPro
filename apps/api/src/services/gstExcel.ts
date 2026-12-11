@@ -1,7 +1,8 @@
 import ExcelJS from "exceljs";
-import type { TaxFigures } from "@petropro/shared-types";
+import type { SaleType, TaxFigures } from "@petropro/shared-types";
 import { reportsRepo, type Granularity } from "../repositories/reports.js";
 import { taxTotals } from "../repositories/taxReports.js";
+import { saleTypeHeading } from "../repositories/saleTypes.js";
 
 const CURRENCY = '"₹"#,##0.00';
 
@@ -67,11 +68,12 @@ export async function generateGstSummaryExcel(
   from: string,
   to: string,
   granularity: Granularity,
+  saleType?: SaleType | null,
 ): Promise<Buffer> {
-  const rows = reportsRepo.gstSummary(from, to, granularity);
+  const rows = reportsRepo.gstSummary(from, to, granularity, saleType);
   return buildTaxWorkbook(
     "GST Summary",
-    `GST Summary (rate-wise), ${from} to ${to}`,
+    `GST Summary (rate-wise), ${from} to ${to}${saleTypeHeading(saleType)}`,
     [
       { header: "Period", width: 14, value: (r) => r.bucket },
       { header: "Tax %", width: 14, value: (r) => rateLabel(r.tax_percent) },

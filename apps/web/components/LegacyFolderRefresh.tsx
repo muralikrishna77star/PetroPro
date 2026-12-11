@@ -123,7 +123,7 @@ export function LegacyFolderRefresh({ token }: { token: string }) {
       <div className="flex flex-col gap-1 text-sm">
         <p>
           Choose Petbill&apos;s whole work folder. PetroPro then brings its <b>masters</b> up to date (groups, items,
-          customers and their dues, vehicles, fleet cards, the station&apos;s details), and <b>replaces</b> every bill,
+          customers and their dues, vehicles, the station&apos;s details), and <b>replaces</b> every bill,
           stock day, purchase, receipt and mileage reading from the date below up to Petbill&apos;s business date with
           Petbill&apos;s.
         </p>

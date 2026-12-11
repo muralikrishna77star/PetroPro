@@ -27,7 +27,8 @@ Legend: ✅ done · 🚧 in progress · ⬜ planned
 
 ## Phase 3 — Reports & tax ✅
 - Item-wise / cashier-wise / bill-wise / group-wise sales (daily/periodic/yearly)
-- Stock, purchase, customer statement, ledger, mileage, vehicle, fleet-card reports
+- Stock, purchase, customer statement, ledger, mileage, vehicle reports (fleet-card report removed
+  2026-12-11); Sales, Bill Register and tax reports filter by sale type (Cash / Credit / Card / UPI)
 - VAT & GST daily/periodic/yearly summaries → PDF + Excel
 
 ## Phase 4 — Offline sync & operations ✅
