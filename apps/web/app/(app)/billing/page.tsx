@@ -109,6 +109,10 @@ export default function BillingPage() {
   // When the number typed is printed on more than one bill (Cash and Credit, or another year).
   const [lookupMatches, setLookupMatches] = useState<Bill[]>([]);
   const [cancelling, setCancelling] = useState(false);
+  // Moving the looked-up bill between Cash and Daily Credit.
+  const [moveCustomer, setMoveCustomer] = useState("");
+  const [moving, setMoving] = useState(false);
+  const [moveMessage, setMoveMessage] = useState<string | null>(null);
 
   const [recentBills, setRecentBills] = useState<Bill[]>([]);
   const [drafts, setDrafts] = useState<BillingDraft[]>([]);
@@ -641,6 +645,7 @@ export default function BillingPage() {
     if (!session || !lookupBillNo) return;
     setLookupError(null);
     setLookupResult(null);
+    setMoveMessage(null);
     setLookupMatches([]);
     try {
       const matches = await api.findBillsByNumber(session.token, Number(lookupBillNo));
@@ -649,6 +654,26 @@ export default function BillingPage() {
       else setLookupMatches(matches);
     } catch (err) {
       setLookupError(err instanceof ApiError ? err.message : "Bill not found");
+    }
+  }
+
+  async function handleMove(to: "daily_credit" | "cash") {
+    if (!session || !lookupResult) return;
+    setMoving(true);
+    setLookupError(null);
+    setMoveMessage(null);
+    try {
+      const bill = await api.moveBillSaleType(session.token, lookupResult.bill.bill_no, to, to === "daily_credit" ? moveCustomer : undefined);
+      await loadLookup(bill.bill_no);
+      setMoveCustomer("");
+      setMoveMessage(
+        to === "daily_credit" ? `Moved to Daily Credit under ${bill.customer_code}. Reprint it if the customer needs a copy.` : "Moved back to Cash.",
+      );
+      refreshRecentBills();
+    } catch (err) {
+      setLookupError(err instanceof ApiError ? err.message : "Couldn't move the bill");
+    } finally {
+      setMoving(false);
     }
   }
 
@@ -668,6 +693,11 @@ export default function BillingPage() {
 
   if (!session) return null;
   const canCancel = session.role === "super_admin" || session.role === "owner";
+  // A cashier moves bills of the open business day only; the owner and super admin any day's.
+  const canMoveLookup =
+    !!lookupResult &&
+    lookupResult.bill.status !== "cancelled" &&
+    (canCancel || (businessDate !== null && lookupResult.bill.bill_date.slice(0, 10) === businessDate));
 
   return (
     <div className="flex flex-1 flex-col">
@@ -1279,6 +1309,10 @@ export default function BillingPage() {
                 {lookupResult.bill.bill_date.slice(0, 16)}
               </p>
               {lookupResult.bill.order_no && <p>Order No: {lookupResult.bill.order_no}</p>}
+              <p>
+                Sale type: {saleTypeLabel(lookupResult.bill.payment_type)}
+                {lookupResult.bill.customer_code && <> · {lookupResult.bill.customer_code}</>}
+              </p>
               <p>Grand total: ₹{lookupResult.bill.grand_total.toFixed(2)}</p>
               <ul className="my-2">
                 {lookupResult.lines.map((line) => (
@@ -1302,6 +1336,15 @@ export default function BillingPage() {
                     customerPhone={lookupCustomer?.phone}
                   />
                 )}
+                {canMoveLookup && lookupResult.bill.payment_type === "daily_credit" && (
+                  <button
+                    onClick={() => handleMove("cash")}
+                    disabled={moving}
+                    className="rounded-lg border border-border px-3 py-1.5 text-sm disabled:opacity-50"
+                  >
+                    {moving ? "Moving..." : "Move back to Cash"}
+                  </button>
+                )}
                 {canCancel && lookupResult.bill.status !== "cancelled" && (
                   <button
                     onClick={handleCancel}
@@ -1312,6 +1355,34 @@ export default function BillingPage() {
                   </button>
                 )}
               </div>
+              {canMoveLookup && lookupResult.bill.payment_type === "cash" && (
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-border p-2">
+                  <span className="text-xs font-medium text-fg-muted">Move to Daily Credit</span>
+                  <div className="min-w-48 flex-1">
+                    <Combobox
+                      options={customers
+                        .filter((c) => c.customer_category === "daily")
+                        .map((c) => ({ value: c.code, label: `${c.code} — ${c.name}` }))}
+                      value={moveCustomer}
+                      onChange={setMoveCustomer}
+                      placeholder="Daily Creditor code"
+                      aria-label="Daily Creditor to move the bill to"
+                      className="uppercase"
+                    />
+                  </div>
+                  <button
+                    onClick={() => handleMove("daily_credit")}
+                    disabled={moving || !moveCustomer.trim()}
+                    className="rounded-lg bg-primary px-3 py-1.5 text-sm text-white disabled:opacity-50"
+                  >
+                    {moving ? "Moving..." : "Move"}
+                  </button>
+                  <span className="w-full text-xs text-fg-muted">
+                    Keeps its Cash bill number; the amount goes on the creditor&apos;s account and out of the cash in hand.
+                  </span>
+                </div>
+              )}
+              {moveMessage && <p className="mt-2 text-sm text-success">{moveMessage}</p>}
             </div>
           )}
         </Card>

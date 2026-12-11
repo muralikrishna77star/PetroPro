@@ -255,10 +255,66 @@ export function dailyCreditPayments(customerCode: string, limit = 100): DailyCre
  *  would be left settling a bill that no longer exists. */
 export function assertCancellable(bill: Bill): void {
   if (bill.payment_type !== DAILY_CREDIT) return;
+  assertNothingPaid(bill, "cancelled");
+}
+
+function assertNothingPaid(bill: Bill, action: string): void {
   const row = db.prepare("SELECT COALESCE(SUM(amount), 0) AS paid FROM daily_credit_settlements WHERE bill_no = ?").get(bill.bill_no) as {
     paid: number;
   };
   if (row.paid > 0) {
-    throw new Error(`₹${round2(row.paid).toFixed(2)} has already been paid against this Daily Credit bill, so it can't be cancelled`);
+    throw new Error(`₹${round2(row.paid).toFixed(2)} has already been paid against this Daily Credit bill, so it can't be ${action}`);
   }
+}
+
+export type MoveTarget = "daily_credit" | "cash";
+
+/**
+ * Moves a Cash bill to Daily Credit (the creditor said "put it on my account" after it was
+ * billed), or a Daily Credit bill nothing has been paid against back to Cash. The bill keeps its
+ * number: both are in the Cash series. What the customer owes follows the move, the shift's cash
+ * in hand follows it too (it only counts Cash bills), and the owner and super admin may move a bill
+ * of any day, a cashier only one of the open business day.
+ */
+export function moveBillSaleType(
+  billNo: number,
+  to: MoveTarget,
+  customerCode: string | null | undefined,
+  actor: { role: string },
+  businessDate: string,
+): { bill: Bill; from: string } {
+  const bill = db.prepare("SELECT * FROM bills WHERE bill_no = ?").get(billNo) as unknown as Bill | undefined;
+  if (!bill) throw new Error(`Bill ${billNo} not found`);
+  if (bill.status === "cancelled") throw new Error("A cancelled bill can't be moved");
+  if (actor.role !== "super_admin" && actor.role !== "owner" && bill.bill_date.slice(0, 10) !== businessDate) {
+    throw new Error(`Only the owner can move a bill from an earlier day; this one is from ${bill.bill_date.slice(0, 10)}`);
+  }
+
+  db.exec("SAVEPOINT move_bill");
+  try {
+    if (to === DAILY_CREDIT) {
+      if (bill.payment_type !== "cash") {
+        throw new Error(`Only a Cash bill can be moved to Daily Credit; this one is ${bill.payment_type.replace("_", " ")}`);
+      }
+      const code = customerCode?.trim().toUpperCase();
+      if (!code) throw new Error("Choose the Daily Creditor the bill goes to");
+      const customer = customersRepo.get(code);
+      if (!customer) throw new Error(`Unknown customer code: ${code}`);
+      const problem = dailyCreditBlock(customer, bill.grand_total);
+      if (problem) throw new Error(problem);
+      db.prepare("UPDATE bills SET payment_type = ?, customer_code = ? WHERE bill_no = ?").run(DAILY_CREDIT, customer.code, billNo);
+      customersRepo.adjustDueAmount(customer.code, bill.grand_total);
+    } else {
+      if (bill.payment_type !== DAILY_CREDIT) throw new Error("Only a Daily Credit bill can be moved back to Cash");
+      assertNothingPaid(bill, "moved back to Cash");
+      db.prepare("UPDATE bills SET payment_type = 'cash' WHERE bill_no = ?").run(billNo);
+      if (bill.customer_code) customersRepo.adjustDueAmount(bill.customer_code, -bill.grand_total);
+    }
+    db.exec("RELEASE move_bill");
+  } catch (err) {
+    db.exec("ROLLBACK TO move_bill");
+    db.exec("RELEASE move_bill");
+    throw err;
+  }
+  return { bill: db.prepare("SELECT * FROM bills WHERE bill_no = ?").get(billNo) as unknown as Bill, from: bill.payment_type };
 }

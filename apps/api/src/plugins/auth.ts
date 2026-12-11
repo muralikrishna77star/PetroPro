@@ -80,6 +80,7 @@ export const BILLING_ONLY_ROUTES = new Set([
   "GET /bills/find",
   "GET /bills/:billNo",
   "POST /bills/:billNo/cancel",
+  "POST /bills/:billNo/sale-type",
   "GET /bills/:billNo/pdf",
   "GET /bills/:billNo/share-link",
   "GET /bills/:billNo/receipt",

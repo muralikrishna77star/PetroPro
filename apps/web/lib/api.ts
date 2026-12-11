@@ -554,6 +554,10 @@ export const api = {
 
   cancelBill: (token: string, billNo: number) => request<Bill>(`/bills/${billNo}/cancel`, { method: "POST", token }),
 
+  /** Cash → Daily Credit under a Daily Creditor, or an unpaid Daily Credit bill back to Cash. */
+  moveBillSaleType: (token: string, billNo: number, to: "daily_credit" | "cash", customerCode?: string) =>
+    request<Bill>(`/bills/${billNo}/sale-type`, { method: "POST", token, body: { to, customerCode } }),
+
   invoicePdfUrl: (billNo: number) => `${API_URL}/bills/${billNo}/pdf`,
 
   getShareLink: (token: string, billNo: number) =>

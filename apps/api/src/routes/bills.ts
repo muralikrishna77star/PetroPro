@@ -1,6 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { billsRepo } from "../repositories/bills.js";
 import { SALE_TYPES } from "../repositories/saleTypes.js";
+import { moveBillSaleType } from "../services/dailyCredit.js";
+import { businessDateRepo } from "../repositories/businessDate.js";
 import {
   settlePendingTransaction,
   createWalkInBill,
@@ -178,6 +180,36 @@ export default async function billRoutes(fastify: FastifyInstance) {
           extraLines,
         });
         return reply.code(201).send(result);
+      } catch (err) {
+        return reply.code(400).send({ error: (err as Error).message });
+      }
+    },
+  );
+
+  // Cash → Daily Credit (or an unpaid Daily Credit bill back to Cash): services/dailyCredit.ts.
+  // A cashier may move a bill of the open business day; the owner and super admin any day's.
+  fastify.post<{ Params: { billNo: string }; Body: { to?: string; customerCode?: string | null } }>(
+    "/bills/:billNo/sale-type",
+    { preHandler: fastify.requireRole("super_admin", "owner", "operator") },
+    async (request, reply) => {
+      const to = request.body?.to;
+      if (to !== "daily_credit" && to !== "cash") return reply.code(400).send({ error: "to must be daily_credit or cash" });
+      try {
+        const { bill, from } = moveBillSaleType(
+          Number(request.params.billNo),
+          to,
+          request.body?.customerCode,
+          request.user,
+          businessDateRepo.get(),
+        );
+        auditLogsRepo.record({
+          user_id: request.user.sub,
+          action: "move_bill_sale_type",
+          entity_type: "bill",
+          entity_id: bill.bill_no,
+          details: { from, to, customer_code: bill.customer_code, grand_total: bill.grand_total },
+        });
+        return bill;
       } catch (err) {
         return reply.code(400).send({ error: (err as Error).message });
       }

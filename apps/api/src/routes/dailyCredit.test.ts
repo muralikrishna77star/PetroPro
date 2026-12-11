@@ -153,3 +153,58 @@ test("the Daily Credit list, ledger and reports see Daily Credit bills", async (
   const ledger = (await call("GET", `/reports/customers/D01/ledger?${range}`, undefined, boss)).json();
   assert.match(JSON.stringify(ledger), /Daily Credit bill/);
 });
+
+test("a Cash bill moves to Daily Credit and back, keeping its number", async () => {
+  customersRepo.create({ code: "D03", name: "Flower Shop", credit_limit: 1000, customer_category: "daily" } as never);
+  const { shiftsRepo } = await import("../repositories/shifts.js");
+  const cashBefore = shiftsRepo.cashSalesSince("desk", "2000-01-01 00:00:00");
+  const sold = (await sell("cash", undefined, 4)).json().bill; // Rs 400 cash
+  const move = (billNo: number, body: object, token = desk) => call("POST", `/bills/${billNo}/sale-type`, body, token);
+
+  assert.match((await move(sold.bill_no, { to: "daily_credit", customerCode: "C01" })).json().error, /isn't a Daily Creditor/);
+  assert.match((await move(sold.bill_no, { to: "daily_credit" })).json().error, /Choose the Daily Creditor/);
+  assert.equal((await move(sold.bill_no, { to: "upi" })).statusCode, 400);
+
+  const moved = await move(sold.bill_no, { to: "daily_credit", customerCode: "d03" });
+  assert.equal(moved.statusCode, 200, moved.body);
+  assert.equal(moved.json().payment_type, "daily_credit");
+  assert.equal(moved.json().customer_code, "D03");
+  assert.equal(moved.json().bill_number, sold.bill_number, "same Cash number");
+  assert.equal(moved.json().bill_series, "C");
+  assert.equal(due("D03"), 400);
+  assert.equal(shiftsRepo.cashSalesSince("desk", "2000-01-01 00:00:00"), cashBefore, "no longer cash in the drawer");
+  assert.match((await move(sold.bill_no, { to: "daily_credit", customerCode: "D03" })).json().error, /Only a Cash bill/);
+
+  const back = await move(sold.bill_no, { to: "cash" });
+  assert.equal(back.statusCode, 200, back.body);
+  assert.equal(back.json().payment_type, "cash");
+  assert.equal(due("D03"), 0);
+  assert.equal(shiftsRepo.cashSalesSince("desk", "2000-01-01 00:00:00"), cashBefore + 400);
+
+  const audit = db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'move_bill_sale_type'").get() as { n: number };
+  assert.equal(audit.n, 2);
+});
+
+test("moving is refused over the limit, once paid against, and for other days unless owner", async () => {
+  const move = (billNo: number, body: object, token = desk) => call("POST", `/bills/${billNo}/sale-type`, body, token);
+  const big = (await sell("cash", undefined, 11)).json().bill; // Rs 1100 > D03's Rs 1000 limit
+  assert.match((await move(big.bill_no, { to: "daily_credit", customerCode: "D03" })).json().error, /limit/);
+  const card = (await sell("card", undefined, 1)).json().bill;
+  assert.match((await move(card.bill_no, { to: "daily_credit", customerCode: "D03" })).json().error, /Only a Cash bill/);
+
+  const small = (await sell("cash", undefined, 3)).json().bill;
+  assert.equal((await move(small.bill_no, { to: "daily_credit", customerCode: "D03" })).statusCode, 200);
+  assert.equal((await call("POST", "/daily-credit/D03/payments", { amount: 100, mode: "cash" })).statusCode, 201);
+  assert.match((await move(small.bill_no, { to: "cash" })).json().error, /already been paid/);
+
+  const old = (await sell("cash", undefined, 2)).json().bill;
+  db.prepare("UPDATE bills SET bill_date = '2020-01-15 10:00:00' WHERE bill_no = ?").run(old.bill_no);
+  const refused = await move(old.bill_no, { to: "daily_credit", customerCode: "D03" });
+  assert.equal(refused.statusCode, 400);
+  assert.match(refused.json().error, /earlier day/);
+  const boss = await login("boss", "boss-pass");
+  assert.equal((await move(old.bill_no, { to: "daily_credit", customerCode: "D03" }, boss)).statusCode, 200);
+
+  const pump = await login("pump", "pump-pass");
+  assert.equal((await move(old.bill_no, { to: "cash" }, pump)).statusCode, 403);
+});
