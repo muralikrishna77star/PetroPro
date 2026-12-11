@@ -10,6 +10,7 @@ import { Card } from "@/components/Card";
 import { MeterPhoto } from "@/components/MeterPhoto";
 import { cn } from "@/lib/cn";
 import { litres, longDate, meter, money } from "@/lib/pumpReadings";
+import { saleTypeLabel } from "@/lib/saleTypes";
 
 type Tab = "meter" | "dip" | "sales" | "receipts" | "purchase" | "stock";
 const TABS: { key: Tab; label: string }[] = [
@@ -574,7 +575,7 @@ function SalesTab({ mis }: { mis: DailyMis }) {
         <tbody>
           {mis.sales.payments.map((p) => (
             <tr key={p.payment_type} className="border-t border-border/60">
-              <td className={td}>{p.payment_type.toUpperCase()}</td>
+              <td className={td}>{saleTypeLabel(p.payment_type).toUpperCase()}</td>
               <td className={tdr}>{p.bills}</td>
               <td className={tdr}>{qty(p.amount)}</td>
             </tr>

@@ -664,6 +664,25 @@ export function applySchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_auto_cash_sales_date ON auto_cash_sales(business_date);
   `);
 
+  // Daily Creditors (services/dailyCredit.ts): petty creditors billed under Cash as Daily Credit,
+  // kept apart from credit customers, and settled bill by bill. A new column rather than the
+  // customer_type that the removed Fleet Card facility left on older databases, whose CHECK only
+  // allows 'credit' and 'fleet'.
+  ensureColumn(db, "customers", "customer_category", "TEXT NOT NULL DEFAULT 'credit' CHECK (customer_category IN ('credit', 'daily'))");
+  db.exec(`
+    -- What each Daily Credit payment (a receipt) settled, bill by bill. A bill's balance due is its
+    -- total less what's settled here; a payment can settle part of a bill and leave the rest due.
+    CREATE TABLE IF NOT EXISTS daily_credit_settlements (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      rec_no INTEGER NOT NULL REFERENCES receipts(rec_no),
+      bill_no INTEGER NOT NULL REFERENCES bills(bill_no),
+      amount REAL NOT NULL CHECK (amount > 0)
+    );
+    CREATE INDEX IF NOT EXISTS idx_daily_credit_settlements_bill ON daily_credit_settlements(bill_no);
+    CREATE INDEX IF NOT EXISTS idx_daily_credit_settlements_rec ON daily_credit_settlements(rec_no);
+    CREATE INDEX IF NOT EXISTS idx_bills_customer_payment ON bills(customer_code, payment_type);
+  `);
+
   db.exec(
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_pending_transactions_client_ref ON pending_transactions(client_ref) WHERE client_ref IS NOT NULL",
   );

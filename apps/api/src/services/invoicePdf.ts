@@ -4,6 +4,8 @@ import { billsRepo } from "../repositories/bills.js";
 import { tenantsRepo } from "../repositories/tenants.js";
 import { itemsRepo } from "../repositories/items.js";
 import { amountInWords } from "./money.js";
+import type { SaleType } from "@petropro/shared-types";
+import { printedSaleType, SALE_TYPE_LABELS } from "../repositories/saleTypes.js";
 
 /** The Item Name column sits between the code and Qty, which stay where they were. A name too long for
  *  it is shortened with "..." so every row keeps its single line. */
@@ -53,7 +55,7 @@ export function generateInvoicePdf(billNo: number): Promise<Buffer> {
     });
     if (bill.vehicle_no) doc.text(`Vehicle: ${bill.vehicle_no}`);
     if (bill.customer_code) doc.text(`Customer: ${bill.customer_code}`);
-    doc.text(`Payment: ${bill.payment_type}`);
+    doc.text(`Payment: ${SALE_TYPE_LABELS[printedSaleType(bill.payment_type) as SaleType] ?? bill.payment_type}`);
     if (bill.order_no) doc.text(`Order No: ${bill.order_no}`);
     doc.moveDown(0.5);
 

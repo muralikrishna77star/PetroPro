@@ -9,6 +9,7 @@ import { db } from "../db/client.js";
 import { billsRepo, type Bill, type BillLine } from "../repositories/bills.js";
 import { printedBillNo } from "../repositories/billNumbers.js";
 import { tenantsRepo } from "../repositories/tenants.js";
+import { printedSaleType } from "../repositories/saleTypes.js";
 
 /**
  * The thermal receipt, migrated from Petbill's PRNBILDI (first print) and PRINTBIL (duplicate). The
@@ -19,7 +20,13 @@ import { tenantsRepo } from "../repositories/tenants.js";
  * document, split at `header_end`, with the heading printed after each bill for the next one.
  */
 
-const PAYMENT_HEADINGS: Record<string, string> = { cash: "CASH SALES", credit: "CREDIT SALES", upi: "UPI SALES", card: "CARD SALES" };
+// Daily Credit bills print as cash (printedSaleType), so they have no heading of their own.
+const PAYMENT_HEADINGS: Record<string, string> = {
+  cash: "CASH SALES",
+  credit: "CREDIT SALES",
+  upi: "UPI SALES",
+  card: "CARD SALES",
+};
 
 export function wrapText(text: string, width: number): string[] {
   const out: string[] = [];
@@ -204,7 +211,8 @@ export function buildBillReceipt(
   if (kind === "duplicate") text("DUPLICATE BILL", { align: "center", bold: true });
   if (bill.status === "cancelled") text("** CANCELLED **", { align: "center", bold: true });
 
-  const heading = PAYMENT_HEADINGS[bill.payment_type] ?? `${bill.payment_type.toUpperCase()} SALES`;
+  const saleType = printedSaleType(bill.payment_type);
+  const heading = PAYMENT_HEADINGS[saleType] ?? `${saleType.toUpperCase()} SALES`;
   const showOrder = bill.payment_type === "credit" && bill.order_no;
   for (const row of leftRight(heading, showOrder ? `ORD NO. ${bill.order_no}` : "", width)) text(row);
   for (const row of leftRight(`Bill No. ${printedBillNo(bill)}`, `DT :${legacyDate(bill.bill_date)}`, width)) text(row);
@@ -249,8 +257,8 @@ export function buildBillReceipt(
   }
   rule();
 
-  // Petbill prints the customer on credit bills only.
-  if (settings.show_customer && bill.payment_type === "credit" && names.customerName) {
+  // Petbill prints the customer on credit bills only. A Daily Credit bill prints as a cash one.
+  if (settings.show_customer && saleType === "credit" && names.customerName) {
     for (const row of wrapText(names.customerName, width)) text(row);
   }
   const vehicle = settings.show_vehicle && bill.vehicle_no ? `VNO:${bill.vehicle_no}` : "";

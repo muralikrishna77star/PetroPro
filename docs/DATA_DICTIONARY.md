@@ -174,6 +174,7 @@ Customer ledger: opening, debit (bills), credit (receipts), closing.
 | Table | Purpose |
 | ----- | ------- |
 | `pending_transactions` | attendant-captured fuel entries awaiting cashier settlement (vehicle, fuel item, qty/amount, odometer, attendant, status) |
+| `daily_credit_settlements` | Daily Credit (2026-12-11): what each receipt from a Daily Creditor settled, bill by bill (`rec_no`, `bill_no`, `amount`). A bill's balance due is its total less its settlements; a payment can settle part of a bill. Daily Creditors are `customers.customer_category = 'daily'`; their bills are `bills.payment_type = 'daily_credit'`, a sub type of Cash: Cash series numbers, counted with cash sales in the tax reports, but on the customer's dues and out of the shift's cash in hand (`apps/api/src/services/dailyCredit.ts`) |
 | `shifts`               | attendant/cashier shift open/close, cash reconciliation |
 | `audit_logs`           | user action audit trail |
 | `sync_queue`           | offline mutations pending LAN/server sync |

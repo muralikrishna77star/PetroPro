@@ -17,6 +17,7 @@ import stockRoutes from "./routes/stock.js";
 import purchaseRoutes from "./routes/purchases.js";
 import rateChangeRoutes from "./routes/rateChanges.js";
 import receiptRoutes from "./routes/receipts.js";
+import dailyCreditRoutes from "./routes/dailyCredit.js";
 import reportRoutes from "./routes/reports.js";
 import tenantRoutes from "./routes/tenant.js";
 import settingsRoutes from "./routes/settings.js";
@@ -63,6 +64,7 @@ export async function buildApp() {
   await app.register(purchaseRoutes);
   await app.register(rateChangeRoutes);
   await app.register(receiptRoutes);
+  await app.register(dailyCreditRoutes);
   await app.register(reportRoutes);
   await app.register(tenantRoutes);
   await app.register(settingsRoutes);

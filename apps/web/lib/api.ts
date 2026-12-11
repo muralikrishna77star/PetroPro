@@ -20,6 +20,10 @@ import type {
   CustomerLoginResponse,
   CustomerStatement,
   CustomerStatementQuery,
+  DailyCreditAccount,
+  DailyCreditorSummary,
+  DailyCreditStatus,
+  SettlementPlan,
   FinYear,
   Granularity,
   Group,
@@ -136,6 +140,10 @@ export type {
   CustomerLoginResponse,
   CustomerStatement,
   CustomerStatementQuery,
+  DailyCreditAccount,
+  DailyCreditorSummary,
+  DailyCreditStatus,
+  SettlementPlan,
   FinYear,
   Granularity,
   Group,
@@ -546,6 +554,10 @@ export const api = {
 
   cancelBill: (token: string, billNo: number) => request<Bill>(`/bills/${billNo}/cancel`, { method: "POST", token }),
 
+  /** Cash → Daily Credit under a Daily Creditor, or an unpaid Daily Credit bill back to Cash. */
+  moveBillSaleType: (token: string, billNo: number, to: "daily_credit" | "cash", customerCode?: string) =>
+    request<Bill>(`/bills/${billNo}/sale-type`, { method: "POST", token, body: { to, customerCode } }),
+
   invoicePdfUrl: (billNo: number) => `${API_URL}/bills/${billNo}/pdf`,
 
   getShareLink: (token: string, billNo: number) =>
@@ -564,6 +576,7 @@ export const api = {
       service_charge?: number;
       email?: string;
       phone?: string;
+      customer_category?: "credit" | "daily";
     },
   ) => request<Customer>("/customers", { method: "POST", token, body }),
 
@@ -581,6 +594,7 @@ export const api = {
       gst_no?: string | null;
       email?: string | null;
       joined_on?: string | null;
+      customer_category?: "credit" | "daily";
     },
   ) => request<Customer>(`/customers/${code}`, { method: "PUT", token, body }),
 
@@ -637,6 +651,33 @@ export const api = {
   ) => request<Receipt>("/receipts", { method: "POST", token, body }),
 
   receiptPdfUrl: (recNo: number) => `${API_URL}/receipts/${recNo}/pdf`,
+
+  /** Daily Credit (Cash → Daily Credit): a Daily Creditor's position before a sale of `amount`. */
+  getDailyCreditStatus: (token: string, code: string, amount: number) =>
+    request<DailyCreditStatus>(`/customers/${encodeURIComponent(code)}/daily-credit?amount=${amount}`, { token }),
+
+  listDailyCreditors: (token: string) => request<DailyCreditorSummary[]>("/daily-credit", { token }),
+
+  getDailyCreditAccount: (token: string, code: string) =>
+    request<DailyCreditAccount>(`/daily-credit/${encodeURIComponent(code)}`, { token }),
+
+  /** What a payment would settle, oldest bills first (or `billNos` first), before it's saved. */
+  planDailyCreditPayment: (token: string, code: string, amount: number, billNos: number[]) =>
+    request<SettlementPlan>(
+      `/daily-credit/${encodeURIComponent(code)}/plan?${new URLSearchParams({ amount: String(amount), bills: billNos.join(",") })}`,
+      { token },
+    ),
+
+  recordDailyCreditPayment: (
+    token: string,
+    code: string,
+    body: { amount: number; mode: string; cheque_no?: string; bank_name?: string; bill_nos: number[] },
+  ) =>
+    request<{ receipt: Receipt; settlement: SettlementPlan | null }>(`/daily-credit/${encodeURIComponent(code)}/payments`, {
+      method: "POST",
+      token,
+      body,
+    }),
 
   getCustomerLedger: (token: string, code: string, from?: string, to?: string) => {
     const params = new URLSearchParams();

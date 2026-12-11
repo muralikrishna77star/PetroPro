@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { billsRepo } from "../repositories/bills.js";
+import { printedSaleType } from "../repositories/saleTypes.js";
 import { tenantsRepo } from "../repositories/tenants.js";
 import { amountInWords } from "../services/money.js";
 import { generateInvoicePdf } from "../services/invoicePdf.js";
@@ -48,7 +49,8 @@ export default async function publicInvoiceRoutes(fastify: FastifyInstance) {
       const tenant = tenantsRepo.get();
       const comms = communicationSettingsRepo.get();
       return {
-        bill,
+        // The customer's copy: a Daily Credit bill reads as Cash (printedSaleType).
+        bill: { ...bill, payment_type: printedSaleType(bill.payment_type) },
         lines: billsRepo.getLines(billNo),
         amountInWords: amountInWords(bill.grand_total),
         tenant: {

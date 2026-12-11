@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { api, ApiError, downloadAuthed, type Customer, type LedgerEntry, type Receipt } from "@/lib/api";
 import { useRequireSession } from "@/lib/useSession";
 import { Card } from "@/components/Card";
@@ -19,6 +20,12 @@ export default function CustomersPage() {
   const [newName, setNewName] = useState("");
   const [newCreditLimit, setNewCreditLimit] = useState("");
   const [newPhone, setNewPhone] = useState("");
+  const [newCategory, setNewCategory] = useState<"credit" | "daily">("credit");
+  // Account type: a credit customer or a Daily Creditor (Cash → Daily Credit), and the limit.
+  const [categoryInput, setCategoryInput] = useState<"credit" | "daily">("credit");
+  const [limitInput, setLimitInput] = useState("");
+  const [accountError, setAccountError] = useState<string | null>(null);
+  const [accountMessage, setAccountMessage] = useState<string | null>(null);
   const [createError, setCreateError] = useState<string | null>(null);
 
   const [receiptAmount, setReceiptAmount] = useState("");
@@ -75,6 +82,10 @@ export default function CustomersPage() {
     setPhoneInput(customer.phone ?? "");
     setPhoneError(null);
     setPhoneMessage(null);
+    setCategoryInput(customer.customer_category ?? "credit");
+    setLimitInput(String(customer.credit_limit ?? 0));
+    setAccountError(null);
+    setAccountMessage(null);
     if (canViewLedger) {
       try {
         setLedger(await api.getCustomerLedger(session.token, customer.code));
@@ -94,11 +105,13 @@ export default function CustomersPage() {
         name: newName,
         credit_limit: newCreditLimit ? Number(newCreditLimit) : 0,
         phone: newPhone || undefined,
+        customer_category: newCategory,
       });
       setNewCode("");
       setNewName("");
       setNewCreditLimit("");
       setNewPhone("");
+      setNewCategory("credit");
       refreshCustomers(session.token);
     } catch (err) {
       setCreateError(err instanceof ApiError ? err.message : "Could not create customer");
@@ -117,7 +130,9 @@ export default function CustomersPage() {
         mode: receiptMode,
       });
       setLastReceipt(receipt);
-      setReceiptMessage("Receipt recorded.");
+      setReceiptMessage(
+        selected.customer_category === "daily" ? "Receipt recorded against the oldest open Daily Credit bills." : "Receipt recorded.",
+      );
       setReceiptAmount("");
       refreshCustomers(session.token);
       const updated = await api.getCustomer(session.token, selected.code);
@@ -182,6 +197,30 @@ export default function CustomersPage() {
       setPhoneMessage("WhatsApp / mobile number saved.");
     } catch (err) {
       setPhoneError(err instanceof ApiError ? err.message : "Could not save the number");
+    }
+  }
+
+  async function handleSaveAccount(e: React.FormEvent) {
+    e.preventDefault();
+    if (!session || !selected) return;
+    setAccountError(null);
+    setAccountMessage(null);
+    const limit = Number(limitInput || 0);
+    if (!Number.isFinite(limit) || limit < 0) {
+      setAccountError("Enter a limit of 0 or more (0 means no limit)");
+      return;
+    }
+    try {
+      const updated = await api.updateCustomer(session.token, selected.code, {
+        ...selected,
+        credit_limit: limit,
+        customer_category: categoryInput,
+      });
+      setSelected(updated);
+      refreshCustomers(session.token);
+      setAccountMessage(categoryInput === "daily" ? "Saved: a Daily Creditor." : "Saved: a credit customer.");
+    } catch (err) {
+      setAccountError(err instanceof ApiError ? err.message : "Could not save");
     }
   }
 
@@ -275,6 +314,15 @@ export default function CustomersPage() {
                   onChange={(e) => setNewCreditLimit(e.target.value)}
                 />
               </div>
+              <select
+                aria-label="Customer type"
+                className="rounded-lg border border-border px-3 py-1.5 text-sm bg-bg-elevated"
+                value={newCategory}
+                onChange={(e) => setNewCategory(e.target.value as "credit" | "daily")}
+              >
+                <option value="credit">Credit customer</option>
+                <option value="daily">Daily Creditor (billed under Cash → Daily Credit)</option>
+              </select>
               <input
                 type="tel"
                 placeholder="WhatsApp / mobile number (optional)"
@@ -299,6 +347,9 @@ export default function CustomersPage() {
                   }`}
                 >
                   <span className="font-medium">{c.code}</span> — {c.name} — due ₹{c.due_amount.toFixed(2)}
+                  {c.customer_category === "daily" && (
+                    <span className="ml-2 rounded bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary">Daily Creditor</span>
+                  )}
                 </button>
               </li>
             ))}
@@ -314,10 +365,50 @@ export default function CustomersPage() {
               <div>
                 <h2 className="text-lg font-semibold">{selected.name} ({selected.code})</h2>
                 <p className="text-sm text-fg-muted">
+                  {selected.customer_category === "daily" ? "Daily Creditor · " : ""}
                   Due: ₹{selected.due_amount.toFixed(2)} · Credit limit: ₹{selected.credit_limit.toFixed(2)}
                   {selected.phone && <> · WhatsApp: {selected.phone}</>}
                 </p>
+                {selected.customer_category === "daily" && (
+                  <Link href={`/daily-credit?code=${encodeURIComponent(selected.code)}`} className="text-sm text-primary underline">
+                    Open bills and bill-by-bill payments
+                  </Link>
+                )}
               </div>
+
+              {(session.role === "super_admin" || session.role === "owner") && (
+                <form onSubmit={handleSaveAccount} className="rounded-lg border border-border p-3">
+                  <h3 className="mb-2 text-sm font-medium">Account type</h3>
+                  <p className="mb-2 text-xs text-fg-muted">
+                    A Daily Creditor is billed only under Cash → Daily Credit (Cash bill numbers) and pays bill by bill; a credit
+                    customer only on Credit. The limit caps what they may owe; 0 means no limit.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <select
+                      aria-label="Account type"
+                      className="rounded-lg border border-border px-3 py-1.5 text-sm bg-bg-elevated"
+                      value={categoryInput}
+                      onChange={(e) => setCategoryInput(e.target.value as "credit" | "daily")}
+                    >
+                      <option value="credit">Credit customer</option>
+                      <option value="daily">Daily Creditor</option>
+                    </select>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      aria-label="Credit limit"
+                      placeholder="Limit"
+                      className="w-32 rounded-lg border border-border px-3 py-1.5 text-sm bg-bg-elevated"
+                      value={limitInput}
+                      onChange={(e) => setLimitInput(e.target.value)}
+                    />
+                    <button className="rounded-lg bg-primary px-3 py-1.5 text-sm text-white">Save</button>
+                  </div>
+                  {accountError && <p className="mt-2 text-sm text-error">{accountError}</p>}
+                  {accountMessage && <p className="mt-2 text-sm text-success">{accountMessage}</p>}
+                </form>
+              )}
 
               {(session.role === "super_admin" || session.role === "owner") && (
                 <form onSubmit={handleSavePhone} className="rounded-lg border border-border p-3 ">
