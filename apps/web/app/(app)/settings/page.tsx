@@ -694,7 +694,7 @@ function GoLiveResetSection({ token }: { token: string }) {
     if (confirmText !== RESET_CONFIRM_PHRASE) return;
     if (
       !window.confirm(
-        "This clears all bills, stock movements, purchases, receipts, the pending queue, shifts and the audit log — permanently, though a backup is taken first. Catalog, customers, pumps and users are kept. Continue?",
+        "This clears all bills, orders, stock movements, purchases, receipts, opening balances, the pending queue, shifts, pump and dip readings and the audit log — permanently, though a backup is taken first. Catalog, customers, vehicles, pumps, tanks and users are kept. Continue?",
       )
     ) {
       return;
@@ -719,10 +719,11 @@ function GoLiveResetSection({ token }: { token: string }) {
     <Card color="error">
       <h2 className="mb-1 text-lg font-semibold text-error">Go-Live Reset</h2>
       <p className="mb-4 text-sm text-fg-muted">
-        For switching from demo/reference data to real operation: clears every bill, stock
-        movement, purchase, receipt, pending entry, shift and audit-log entry, resets customer
-        dues to zero, and restarts bill/purchase/receipt numbering from 1. A backup is taken
-        automatically first. Catalog, customers, pumps, tenant details and user accounts are{" "}
+        For switching from demo/reference data to real operation: clears every bill, order,
+        stock movement, purchase, receipt, opening balance, pending entry, shift, pump and dip
+        reading and audit-log entry, resets customer dues to zero, and restarts
+        bill/purchase/receipt numbering from 1. A backup is taken automatically first. Catalog,
+        customers, vehicles, pumps, tanks, tenant details and user accounts are{" "}
         <strong>not</strong> affected.
       </p>
       <label className="mb-1 block text-sm font-medium">

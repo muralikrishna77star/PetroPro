@@ -12,13 +12,17 @@ export interface ResetSummary {
  *  that's the client's configuration work, not demo history, and shouldn't be lost.
  *
  *  Order matters here — `PRAGMA foreign_keys = ON` (schema.ts) means a parent row can't be
- *  deleted while a child still references it, so every table referencing `bills`/`order_lines`/
- *  `orders` must be cleared before the table it references: bill_lines/pending_transactions/
- *  mileage_log before bills; bill_lines (already gone) before order_lines; order_lines before
- *  orders. */
-const TRANSACTIONAL_TABLES = [
+ *  deleted while a child still references it, so every table referencing a cleared one must be
+ *  in this list, before it: bill_lines/pending_transactions/mileage_log before bills;
+ *  bill_lines (already gone) before order_lines; order_lines before orders.
+ *  dataReset.test.ts checks this against every foreign key in the schema. */
+export const TRANSACTIONAL_TABLES = [
   // Points at bills, so it goes before them.
   "auto_cash_sales",
+  // Points at bills and receipts: what each Daily Credit payment settled.
+  "daily_credit_settlements",
+  // Points at bills: invoices sent to customers.
+  "communication_log",
   "bill_lines",
   "pending_transactions",
   "mileage_log",
@@ -37,22 +41,8 @@ const TRANSACTIONAL_TABLES = [
   "dip_readings",
   "shifts",
   "opening_balances",
-];
-
-const AUTOINCREMENT_TABLES = [
-  "bills",
-  "pending_transactions",
-  "purchases",
-  "receipts",
-  "mileage_log",
-  "audit_logs",
-  "shifts",
-  "order_lines",
-  "orders",
-  "print_jobs",
-  "print_station_tests",
-  "pump_readings",
-  "dip_readings",
+  // The numbers printed on bills (repositories/billNumbers.ts), so they start again at 1 too.
+  "bill_number_counters",
 ];
 
 /**
@@ -60,7 +50,7 @@ const AUTOINCREMENT_TABLES = [
  * legacy demo data, test bills, etc.) while keeping everything the client configured (catalog,
  * customers, pumps, tenant identity, users). Auto-backs-up first via the existing backup
  * mechanism, so this is recoverable even though it's otherwise irreversible. Resets bill/purchase/
- * receipt numbering back to 1 (via sqlite_sequence) so the client's first real bill is #1, not a
+ * receipt numbering back to 1 (sqlite_sequence and bill_number_counters) so the client's first real bill is #1, not a
  * continuation of demo numbering. Also resets every customer's due_amount to 0 (accrued from
  * demo bills, not real debt) and bumps the financial year start to today.
  */
@@ -74,8 +64,9 @@ export function resetTransactionalData(): ResetSummary {
     }
     db.exec("UPDATE customers SET due_amount = 0");
 
-    const placeholders = AUTOINCREMENT_TABLES.map(() => "?").join(",");
-    db.prepare(`DELETE FROM sqlite_sequence WHERE name IN (${placeholders})`).run(...AUTOINCREMENT_TABLES);
+    // Tables without an AUTOINCREMENT key have no row here, so naming them does nothing.
+    const placeholders = TRANSACTIONAL_TABLES.map(() => "?").join(",");
+    db.prepare(`DELETE FROM sqlite_sequence WHERE name IN (${placeholders})`).run(...TRANSACTIONAL_TABLES);
 
     const finYearStart = new Date().toISOString().slice(0, 10);
     db.prepare("UPDATE fin_years SET fin_year_start = ? WHERE id = 1").run(finYearStart);
