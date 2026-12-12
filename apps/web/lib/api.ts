@@ -517,7 +517,7 @@ export const api = {
 
   settleBill: (
     token: string,
-    body: { pendingId: number; paymentType: string; extraLines?: { item_code: string; qty: number }[] },
+    body: { pendingId: number; paymentType: string; extraLines?: { item_code: string; qty: number }[]; expectedTotal?: number },
   ) => request<SettleResponse>("/bills/settle", { method: "POST", token, body }),
 
   createWalkInBill: (
@@ -530,11 +530,15 @@ export const api = {
       fulfillOrderNo?: number;
       pumpCode?: string;
       clientRef?: string;
+      /** The total on screen: refused if a price change means the bill would come to another amount. */
+      expectedTotal?: number;
       lines: {
         item_code: string;
         qty: number;
         /** A sale made by rupees: billed at exactly this, with the quantity worked out from it. */
         amount?: number;
+        /** The rate charged on a bill made offline. The server checks it was a real one. */
+        rate?: number;
         odometer?: number;
         odometerOpening?: number;
         orderLineId?: number;

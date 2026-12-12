@@ -10,8 +10,9 @@ export function isUpiId(value: string): boolean {
   return UPI_ID.test(value);
 }
 
+/** To the paisa, exactly as the server does it (services/tax.ts), so both reach the same total. */
 export function round2(n: number): number {
-  return Math.round((n + Number.EPSILON) * 100) / 100;
+  return Math.round(n * 100) / 100;
 }
 
 /** What goes in the QR code. `note` shows in the customer's UPI app, e.g. the vehicle number. */
