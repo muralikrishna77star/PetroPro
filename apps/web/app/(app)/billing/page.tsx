@@ -29,7 +29,7 @@ import { PaymentQrPanel } from "@/components/PaymentQrPanel";
 import { SendInvoiceButton } from "@/components/SendInvoiceButton";
 import { deleteDraft, listDrafts, saveDraft, type BillingDraft, type BillingDraftLine } from "@/lib/billingDrafts";
 import { round2 } from "@/lib/upi";
-import { queueBill, getQueuedBills, flushBillQueue } from "@/lib/offlineQueue";
+import { queueBill, getQueuedBills, flushBillQueue, removeQueuedBill, type QueuedBill } from "@/lib/offlineQueue";
 
 type PaymentType = "cash" | "daily_credit" | "upi" | "card" | "credit";
 
@@ -126,7 +126,12 @@ export default function BillingPage() {
   const [offlineModeAllowed, setOfflineModeAllowed] = useState(false);
   // A Daily Creditor's position for this bill: owed, limit, open bills (services/dailyCredit.ts).
   const [dailyStatus, setDailyStatus] = useState<DailyCreditStatus | null>(null);
-  const [queuedBillCount, setQueuedBillCount] = useState(0);
+  const [queuedBills, setQueuedBills] = useState<QueuedBill[]>([]);
+  const waitingBills = queuedBills.filter((b) => b.rejected === undefined);
+  const rejectedBills = queuedBills.filter((b) => b.rejected !== undefined);
+  // The reference this bill was last sent with. A dropped connection can hide a bill that did save,
+  // so sending the same bill again, now or from the offline queue, must carry the same reference.
+  const lastAttempt = useRef<{ bill: string; clientRef: string } | null>(null);
   const [syncingBills, setSyncingBills] = useState(false);
 
   // Full-screen mode for tablets: hides the app menu and top bar (CSS keyed off
@@ -167,9 +172,9 @@ export default function BillingPage() {
     }
   }
 
-  const refreshQueuedBillCount = useCallback(() => {
+  const refreshQueuedBills = useCallback(() => {
     getQueuedBills()
-      .then((queued) => setQueuedBillCount(queued.length))
+      .then(setQueuedBills)
       .catch(() => undefined);
   }, []);
 
@@ -180,11 +185,11 @@ export default function BillingPage() {
       await flushBillQueue(session.token);
     } finally {
       setSyncingBills(false);
-      refreshQueuedBillCount();
+      refreshQueuedBills();
       refreshRecentBills();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, refreshQueuedBillCount]);
+  }, [session, refreshQueuedBills]);
 
   useEffect(() => {
     if (!session) return;
@@ -207,7 +212,7 @@ export default function BillingPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- bridging from localStorage, an external system
     setDrafts(listDrafts());
 
-    refreshQueuedBillCount();
+    refreshQueuedBills();
     syncQueuedBills();
     window.addEventListener("online", syncQueuedBills);
     const interval = setInterval(syncQueuedBills, 20_000);
@@ -449,6 +454,7 @@ export default function BillingPage() {
   }
 
   function resetForm() {
+    lastAttempt.current = null;
     setLines([]);
     setPaymentType("cash");
     setCustomerCode("");
@@ -567,16 +573,21 @@ export default function BillingPage() {
       orderLineId: l.orderLineId,
     }));
 
+    const bill = {
+      paymentType,
+      customerCode: isAccountSale(paymentType) ? customerCode : undefined,
+      vehicleNo: vehicleNo || undefined,
+      orderNo: paymentType === "credit" && orderNo ? orderNo : undefined,
+      fulfillOrderNo: selectedOrder?.order_no,
+      pumpCode: pumpCode || undefined,
+      lines: billLines,
+    };
+    const content = JSON.stringify(bill);
+    if (lastAttempt.current?.bill !== content) lastAttempt.current = { bill: content, clientRef: crypto.randomUUID() };
+    const { clientRef } = lastAttempt.current;
+
     try {
-      const result = await api.createWalkInBill(session.token, {
-        paymentType,
-        customerCode: isAccountSale(paymentType) ? customerCode : undefined,
-        vehicleNo: vehicleNo || undefined,
-        orderNo: paymentType === "credit" && orderNo ? orderNo : undefined,
-        fulfillOrderNo: selectedOrder?.order_no,
-        pumpCode: pumpCode || undefined,
-        lines: billLines,
-      });
+      const result = await api.createWalkInBill(session.token, { ...bill, clientRef });
       setInvoice(result);
       setPrintOnSave(autoPrint);
       setInvoiceCustomer(isAccountSale(paymentType) ? customerInfo : null);
@@ -588,26 +599,27 @@ export default function BillingPage() {
       } else if (offlineModeAllowed) {
         // Network unreachable (server rejected nothing — never got there) rather than a
         // validation failure, and the admin has allowed offline billing — queue it locally.
-        await queueBill({
-          clientRef: crypto.randomUUID(),
-          paymentType,
-          customerCode: isAccountSale(paymentType) ? customerCode : undefined,
-          vehicleNo: vehicleNo || undefined,
-          orderNo: paymentType === "credit" && orderNo ? orderNo : undefined,
-          fulfillOrderNo: selectedOrder?.order_no,
-          pumpCode: pumpCode || undefined,
-          lines: billLines,
-          queuedAt: new Date().toISOString(),
-        });
+        await queueBill({ ...bill, clientRef, queuedAt: new Date().toISOString() });
         setQueuedNotice("Offline — bill queued, will sync automatically once back online.");
         resetForm();
-        refreshQueuedBillCount();
+        refreshQueuedBills();
       } else {
         setError("Bill creation failed — check connectivity and try again");
       }
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function retryRejectedBill(bill: QueuedBill) {
+    await queueBill({ ...bill, rejected: undefined });
+    await syncQueuedBills();
+  }
+
+  async function discardRejectedBill(bill: QueuedBill) {
+    if (!window.confirm("Discard this bill? It was never saved, so only do this if it's billed another way.")) return;
+    await removeQueuedBill(bill.clientRef);
+    refreshQueuedBills();
   }
 
   function handleSaveDraft() {
@@ -725,13 +737,13 @@ export default function BillingPage() {
                 Billing date: <span className="font-medium">{businessDate}</span>
               </span>
             )}
-            {queuedBillCount > 0 && (
+            {waitingBills.length > 0 && (
               <button
                 onClick={syncQueuedBills}
                 disabled={syncingBills}
                 className="rounded-full border border-warning px-3 py-1 text-xs text-warning disabled:opacity-50"
               >
-                {syncingBills ? "Syncing..." : `${queuedBillCount} bill(s) queued — sync now`}
+                {syncingBills ? "Syncing..." : `${waitingBills.length} bill(s) queued — sync now`}
               </button>
             )}
             <button
@@ -744,6 +756,36 @@ export default function BillingPage() {
             </button>
           </div>
         </div>
+
+        {rejectedBills.length > 0 && (
+          <div role="alert" className="rounded-lg border border-error/50 bg-error/10 p-3 text-sm">
+            <p className="mb-2 font-medium text-error">
+              {rejectedBills.length}{" "}
+              bill(s) made offline couldn&apos;t be saved. Fix the reason and try again.
+            </p>
+            <ul className="flex flex-col gap-2">
+              {rejectedBills.map((b) => (
+                <li key={b.clientRef} className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    {new Date(b.queuedAt).toLocaleString()} · {saleTypeLabel(b.paymentType)}
+                    {b.customerCode && ` · ${b.customerCode}`}
+                    {b.vehicleNo && ` · ${b.vehicleNo}`} ·{" "}
+                    {b.lines.map((l) => `${l.qty} × ${l.item_code}`).join(", ")}
+                    <span className="block text-error">{b.rejected}</span>
+                  </span>
+                  <span className="flex gap-3">
+                    <button onClick={() => retryRejectedBill(b)} disabled={syncingBills} className="text-primary underline disabled:opacity-50">
+                      Try again
+                    </button>
+                    <button onClick={() => discardRejectedBill(b)} disabled={syncingBills} className="text-error underline disabled:opacity-50">
+                      Discard
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {/* Continuous dot-matrix paper only: whether the next bill's heading is loaded. */}
         <PaperStatus token={session.token} />
@@ -904,7 +946,8 @@ export default function BillingPage() {
 
             {paymentType === "daily_credit" && customerCode.trim() && !dailyCustomerCode && (
               <p className="mt-2 text-sm text-warning">
-                {customerCode.trim().toUpperCase()} isn&apos;t a Daily Creditor. Mark them as one in Customers first.
+                {customerCode.trim().toUpperCase()}{" "}
+                isn&apos;t a Daily Creditor. Mark them as one in Customers first.
               </p>
             )}
             {paymentType === "daily_credit" && dailyStatus && (
@@ -1141,7 +1184,8 @@ export default function BillingPage() {
               {strictOrder && (
                 <tr>
                   <td colSpan={6} className="pb-2 pr-4 text-xs text-fg-muted">
-                    PO #{selectedOrder.order_no} allows only its own items — the customer didn&apos;t allow other items
+                    PO #{selectedOrder.order_no}{" "}
+                    allows only its own items — the customer didn&apos;t allow other items
                     on this order.
                   </td>
                 </tr>
@@ -1162,7 +1206,7 @@ export default function BillingPage() {
           </table>
 
           {error && <p className="mt-3 text-sm text-error">{error}</p>}
-          {queuedNotice && <p className="mt-3 text-sm text-warning">{queuedNotice}</p>}
+          {queuedNotice && waitingBills.length > 0 && <p className="mt-3 text-sm text-warning">{queuedNotice}</p>}
 
           <div className="mt-4 flex flex-wrap gap-2">
             <button

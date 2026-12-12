@@ -33,6 +33,9 @@ export interface QueuedBill {
   pumpCode?: string;
   lines: { item_code: string; qty: number; amount?: number; odometer?: number; odometerOpening?: number; orderLineId?: number }[];
   queuedAt: string;
+  /** Why the server refused this bill. It stays on the device, and out of the automatic sync, until
+   *  the cashier tries it again or discards it: the sale happened, so it mustn't just vanish. */
+  rejected?: string;
 }
 
 /** Whether the server really rejected this entry, so retrying can't help. A signed-out session
@@ -145,7 +148,8 @@ export async function getQueuedBills(): Promise<QueuedBill[]> {
   });
 }
 
-async function removeQueuedBill(clientRef: string): Promise<void> {
+/** Takes a refused bill off this device, for a cashier who has billed it another way. */
+export async function removeQueuedBill(clientRef: string): Promise<void> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(BILLS_STORE_NAME, "readwrite");
@@ -155,11 +159,11 @@ async function removeQueuedBill(clientRef: string): Promise<void> {
   });
 }
 
-/** Same shape/semantics as flushQueue() above, but for full bills — `clientRef` makes
- *  POST /bills idempotent (routes/bills.ts + services/billing.ts), so a flush that partially
- *  succeeds and gets interrupted is safe to retry from scratch. */
+/** Like flushQueue() above, but for full bills — `clientRef` makes POST /bills idempotent
+ *  (routes/bills.ts + services/billing.ts), so a flush that partially succeeds and gets interrupted
+ *  is safe to retry from scratch. A bill the server refuses is kept with the reason, not dropped. */
 export async function flushBillQueue(token: string): Promise<{ synced: number; remaining: number }> {
-  const bills = await getQueuedBills();
+  const bills = (await getQueuedBills()).filter((b) => b.rejected === undefined);
   let synced = 0;
 
   for (const bill of bills) {
@@ -178,7 +182,7 @@ export async function flushBillQueue(token: string): Promise<{ synced: number; r
       synced++;
     } catch (err) {
       if (isFinalRejection(err)) {
-        await removeQueuedBill(bill.clientRef);
+        await queueBill({ ...bill, rejected: err instanceof Error ? err.message : "Refused" });
       }
       // else: still unreachable — leave queued for the next flush attempt
     }

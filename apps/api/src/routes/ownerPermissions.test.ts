@@ -53,5 +53,7 @@ test("a cashier (Operator) can view reports but not change settings", async () =
   for (const url of ["/reports/gst?from=2026-01-01&to=2026-12-31", "/reports/bills?from=2026-01-01&to=2026-12-31", "/reports/stock?from=2026-01-01&to=2026-12-31"]) {
     assert.equal((await as(url)).statusCode, 200, url);
   }
+  // Reading is allowed: Billing asks whether offline billing is on.
+  assert.equal((await as("/settings")).json().OFFLINEMODE, "YES");
   assert.equal((await as("/settings", "PUT", { OFFLINEMODE: "YES" })).statusCode, 403);
 });

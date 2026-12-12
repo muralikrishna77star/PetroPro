@@ -658,7 +658,8 @@ export default function PrinterSettingsPage() {
               )}
               {sharedLan.length > 0 && (
                 <p role="alert" className="text-sm text-warning">
-                  {sharedLan.map((o) => o.settings.terminal_name || "Another terminal").join(", ")} also drives this printer on continuous paper. If that&apos;s another computer, the two can&apos;t share the paper
+                  {sharedLan.map((o) => o.settings.terminal_name || "Another terminal").join(", ")}{" "}
+                  also drives this printer on continuous paper. If that&apos;s another computer, the two can&apos;t share the paper
                   position: make one of them the print station and send the other&apos;s bills to it. Two browsers on this same computer are fine.
                 </p>
               )}
