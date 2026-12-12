@@ -224,7 +224,7 @@ const FLAG_LABELS: Record<SettingKey, { label: string; hint: string }> = {
   AUTOBACKUP: { label: "Automatic daily backups", hint: "Runs once a day on the server, keeps the last 14" },
   OFFLINEMODE: {
     label: "Allow offline billing",
-    hint: "Staff can keep entering bills without connectivity — they queue on-device and sync automatically once back online",
+    hint: "Staff can keep entering bills without connectivity — they queue on-device and sync automatically once back online. Billing must already be open when the connection drops",
   },
 };
 

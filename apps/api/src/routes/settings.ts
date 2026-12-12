@@ -5,9 +5,11 @@ import { billNumbersRepo, type BillNumberingMode } from "../repositories/billNum
 import { businessDateRepo } from "../repositories/businessDate.js";
 
 export default async function settingsRoutes(fastify: FastifyInstance) {
+  // Cashiers read these too: Billing needs to know whether offline billing is allowed. They're
+  // YES/NO flags with nothing private in them, and only an owner can change them.
   fastify.get(
     "/settings",
-    { preHandler: fastify.requireRole("super_admin", "owner") },
+    { preHandler: fastify.requireRole("super_admin", "owner", "operator") },
     async () => settingsRepo.getAll(),
   );
 
