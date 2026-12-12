@@ -4,6 +4,7 @@ import { pendingTransactionsRepo } from "../repositories/pendingTransactions.js"
 import { billsRepo, type Bill, type BillLine, type NewBillLine } from "../repositories/bills.js";
 import { customersRepo } from "../repositories/customers.js";
 import { stockRepo } from "../repositories/stock.js";
+import { auditLogsRepo } from "../repositories/auditLogs.js";
 import { config } from "../config.js";
 import { businessDateRepo } from "../repositories/businessDate.js";
 import { mileageRepo } from "../repositories/mileage.js";
@@ -23,6 +24,8 @@ export interface SettleInput {
   cashierId: string;
   paymentType: string;
   extraLines?: ExtraLineInput[];
+  /** See WalkInBillInput.expectedTotal. */
+  expectedTotal?: number | null;
 }
 
 export interface WalkInLineInput {
@@ -31,6 +34,10 @@ export interface WalkInLineInput {
   /** Set for a sale made by rupees: the line bills exactly this, and the quantity is worked out
    *  from it (`qty` is ignored). What a UPI QR code asked for and what's billed are then the same. */
   amount?: number;
+  /** Sent with a bill made offline: the rate the customer was charged, when it may have changed
+   *  since. Only a rate the item has or recently had is taken (see soldItem). Left out, the line is
+   *  billed at the current rate. */
+  rate?: number;
   /** Closing odometer reading (litres filled = qty). Paired with `odometerOpening` when the
    *  cashier records both readings for a single tank-fill; otherwise mileage falls back to the
    *  vehicle's last recorded reading (see mileageRepo.record). */
@@ -54,6 +61,9 @@ export interface WalkInBillInput {
   /** Idempotency key for offline-queued bill submissions — see createWalkInBill's early-return
    *  below and web's lib/offlineQueue.ts. */
   clientRef?: string | null;
+  /** The total on the cashier's screen. If a price changed since the screen loaded, the bill is
+   *  refused rather than saved for a different amount than the customer was asked for. */
+  expectedTotal?: number | null;
   lines: WalkInLineInput[];
 }
 
@@ -85,16 +95,30 @@ function stationTime(): string {
   return new Intl.DateTimeFormat("en-GB", { timeZone: config.stationTimeZone, hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date());
 }
 
-function buildLine(itemCode: string, qty: number, orderLineId?: number): NewBillLine {
+/** How long after a price change a bill made offline at the old price is still taken. */
+export const OFFLINE_RATE_DAYS = 7;
+
+/** The item as it was sold: at `soldAt` when that's a rate it really has or recently had, so a
+ *  device can't bill at a made-up price. */
+function soldItem(itemCode: string, soldAt?: number | null): Item {
   const item = itemsRepo.get(itemCode);
   if (!item) throw new Error(`Unknown item code: ${itemCode}`);
-  return lineFor(item, qty, orderLineId);
+  if (soldAt === undefined || soldAt === null || soldAt === item.price_retail) return item;
+  if (typeof soldAt !== "number" || !(soldAt > 0) || !itemsRepo.hadPriceWithin(item.code, soldAt, OFFLINE_RATE_DAYS)) {
+    throw new Error(
+      `${itemCode} was sold at ₹${soldAt}, which hasn't been its rate in the last ${OFFLINE_RATE_DAYS} days (now ₹${item.price_retail}). Bill it again, then discard this one`,
+    );
+  }
+  return { ...item, price_retail: soldAt };
+}
+
+function buildLine(itemCode: string, qty: number, orderLineId?: number, soldAt?: number | null): NewBillLine {
+  return lineFor(soldItem(itemCode, soldAt), qty, orderLineId);
 }
 
 /** A line sold by rupees: bills exactly `amount`, for the litres it buys to 3 decimals. */
-function buildAmountLine(itemCode: string, amount: number): NewBillLine {
-  const item = itemsRepo.get(itemCode);
-  if (!item) throw new Error(`Unknown item code: ${itemCode}`);
+function buildAmountLine(itemCode: string, amount: number, soldAt?: number | null): NewBillLine {
+  const item = soldItem(itemCode, soldAt);
   if (!Number.isFinite(amount) || amount <= 0) throw new Error(`Enter an amount above 0 for ${itemCode}`);
   if (!(item.price_retail > 0)) throw new Error(`${itemCode} has no rate, so it can't be sold by amount`);
   const qty = Math.round((amount / item.price_retail) * 1000) / 1000;
@@ -115,6 +139,16 @@ function lineFor(item: Item, qty: number, orderLineId?: number, exactAmount?: nu
     is_retail: true,
     order_line_id: orderLineId ?? null,
   };
+}
+
+function checkShownTotal(expected: number | null | undefined, lines: NewBillLine[]): void {
+  if (expected === undefined || expected === null) return;
+  const total = lines.reduce((sum, l) => sum + l.amount, 0);
+  // A paisa a line allows for rounding. A price change that small makes no difference.
+  if (Math.abs(total - expected) <= 0.011 * lines.length) return;
+  throw new Error(
+    `A price has changed: this bill now comes to ₹${total.toFixed(2)}, not ₹${Number(expected).toFixed(2)}. It isn't saved yet. Check the new amount and save again`,
+  );
 }
 
 /**
@@ -141,6 +175,8 @@ export function settlePendingTransaction(input: SettleInput): SettleResult {
   for (const extra of input.extraLines ?? []) {
     lines.push(buildLine(extra.item_code, extra.qty));
   }
+
+  checkShownTotal(input.expectedTotal, lines);
 
   const vehicle = vehiclesRepo.findOrCreate(pending.vehicle_no);
 
@@ -282,10 +318,11 @@ export function createWalkInBill(input: WalkInBillInput): BillResult {
   validateOrderFulfillment(input, customerCode);
 
   const lines = input.lines.map((l) => {
-    if (l.amount === undefined || l.amount === null) return buildLine(l.item_code, l.qty, l.orderLineId);
+    if (l.amount === undefined || l.amount === null) return buildLine(l.item_code, l.qty, l.orderLineId, l.rate);
     if (l.orderLineId !== undefined) throw new Error("A purchase order line is billed by quantity, not amount");
-    return buildAmountLine(l.item_code, l.amount);
+    return buildAmountLine(l.item_code, l.amount, l.rate);
   });
+  checkShownTotal(input.expectedTotal, lines);
   const grandTotal = lines.reduce((sum, l) => sum + l.amount, 0);
 
   if (input.paymentType === "credit") {
@@ -314,6 +351,21 @@ export function createWalkInBill(input: WalkInBillInput): BillResult {
     client_ref: input.clientRef ?? null,
     lines,
   });
+
+  // On record for the owner: this bill went in at a rate that had already changed.
+  const oldRates = input.lines.flatMap((l) => {
+    const now = itemsRepo.get(l.item_code)?.price_retail;
+    return typeof l.rate === "number" && l.rate !== now ? [{ item_code: l.item_code, rate: l.rate, current_rate: now }] : [];
+  });
+  if (oldRates.length > 0) {
+    auditLogsRepo.record({
+      user_id: input.cashierId,
+      action: "offline_bill_at_old_rate",
+      entity_type: "bill",
+      entity_id: bill.bill_no,
+      details: { lines: oldRates },
+    });
+  }
 
   if (vehicle) {
     for (const [i, inputLine] of input.lines.entries()) {

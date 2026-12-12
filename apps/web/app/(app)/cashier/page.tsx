@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, type Item, type PendingTransaction, type SettleResponse, type Tenant } from "@/lib/api";
+import { api, ApiError, type PendingTransaction, type SettleResponse, type Tenant } from "@/lib/api";
 import { useRequireSession } from "@/lib/useSession";
+import { useLiveItems } from "@/lib/useLiveItems";
 import { billSeriesName, shownBillNo } from "@/lib/billNumber";
 import { Card } from "@/components/Card";
 import { Combobox } from "@/components/ui/Combobox";
@@ -15,7 +16,7 @@ import { PaperStatus } from "@/components/PaperStatus";
 export default function CashierPage() {
   const session = useRequireSession(["super_admin", "owner", "operator"]);
   const [queue, setQueue] = useState<PendingTransaction[]>([]);
-  const [items, setItems] = useState<Item[]>([]);
+  const { items, refreshItems, priceChange, clearPriceChange } = useLiveItems(session?.token);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [extraItemCode, setExtraItemCode] = useState("");
   const [extraQty, setExtraQty] = useState("");
@@ -37,7 +38,6 @@ export default function CashierPage() {
 
   useEffect(() => {
     if (!session) return;
-    api.listItems(session.token).then(setItems).catch(() => undefined);
     api.getTenant(session.token).then(setTenant).catch(() => undefined);
     refreshQueue();
     const interval = setInterval(refreshQueue, 5000);
@@ -92,7 +92,9 @@ export default function CashierPage() {
         pendingId: selectedId,
         paymentType,
         extraLines: extraLines.length > 0 ? extraLines : undefined,
+        expectedTotal: total,
       });
+      clearPriceChange();
       setInvoice(result);
       setPrintOnSettle(print);
       setSelectedId(null);
@@ -101,6 +103,7 @@ export default function CashierPage() {
       refreshQueue();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Settlement failed");
+      void refreshItems(); // a refusal can mean a price changed
     } finally {
       setSettling(false);
     }
@@ -206,6 +209,7 @@ export default function CashierPage() {
             />
           )}
 
+          {priceChange && <p role="status" className="mb-3 text-sm font-medium text-warning">{priceChange}</p>}
           {error && <p className="mb-3 text-sm text-error">{error}</p>}
 
           <p className="mb-3 text-sm font-medium">Total: ₹{total.toFixed(2)}</p>

@@ -120,13 +120,14 @@ export default async function billRoutes(fastify: FastifyInstance) {
       fulfillOrderNo?: number;
       pumpCode?: string;
       clientRef?: string;
+      expectedTotal?: number;
       lines: WalkInLineInput[];
     };
   }>(
     "/bills",
     { preHandler: fastify.requireRole("super_admin", "owner", "operator", "field_operator") },
     async (request, reply) => {
-      const { paymentType, customerCode, vehicleNo, orderNo, fulfillOrderNo, pumpCode, clientRef, lines } =
+      const { paymentType, customerCode, vehicleNo, orderNo, fulfillOrderNo, pumpCode, clientRef, expectedTotal, lines } =
         request.body ?? {};
       if (!paymentType || !lines?.length) {
         return reply.code(400).send({ error: "paymentType and at least one line are required" });
@@ -149,6 +150,7 @@ export default async function billRoutes(fastify: FastifyInstance) {
           fulfillOrderNo: fulfillOrderNo == null ? undefined : Number(fulfillOrderNo),
           pumpCode,
           clientRef,
+          expectedTotal,
           lines,
         });
         return reply.code(201).send(result);
@@ -160,12 +162,12 @@ export default async function billRoutes(fastify: FastifyInstance) {
 
   // Cashier accepts payment for a pending transaction (+ optional extra items) -> invoice.
   fastify.post<{
-    Body: { pendingId: number; paymentType: string; extraLines?: ExtraLineInput[] };
+    Body: { pendingId: number; paymentType: string; extraLines?: ExtraLineInput[]; expectedTotal?: number };
   }>(
     "/bills/settle",
     { preHandler: fastify.requireRole("super_admin", "owner", "operator") },
     async (request, reply) => {
-      const { pendingId, paymentType, extraLines } = request.body ?? {};
+      const { pendingId, paymentType, extraLines, expectedTotal } = request.body ?? {};
       if (!pendingId || !paymentType) {
         return reply.code(400).send({ error: "pendingId and paymentType are required" });
       }
@@ -178,6 +180,7 @@ export default async function billRoutes(fastify: FastifyInstance) {
           cashierId: request.user.sub,
           paymentType,
           extraLines,
+          expectedTotal,
         });
         return reply.code(201).send(result);
       } catch (err) {

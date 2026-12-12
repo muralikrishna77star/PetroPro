@@ -86,6 +86,10 @@ admin menu bars with `skip for member=2`). Attendant is a new role introduced by
 Owner and Super Admin can look it up in Users. It is never kept for an `owner` or `super_admin`, and each look is audited as
 `view_user_password`.
 
+`item_past_prices` (PetroPro only) keeps each retail price an item had before its current one and when it was replaced, written by a
+trigger on `items`. A bill made offline is charged at the rate it was sold at if that is the current price or one replaced in the
+last 7 days; billing at an old one is audited as `offline_bill_at_old_rate`.
+
 ### CASHIER (`CASHIER.DBF`) → `cashiers`
 | CNAME C15 | CPASS C7 | CINIT C3 (initials, printed on bills) | DOJ D |
 

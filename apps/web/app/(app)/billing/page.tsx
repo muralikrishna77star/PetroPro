@@ -20,6 +20,7 @@ import { vehicleKey } from "@/lib/vehicles";
 import { saleTypeLabel } from "@/lib/saleTypes";
 import { billSeriesName, shownBillNo } from "@/lib/billNumber";
 import { useRequireSession } from "@/lib/useSession";
+import { useLiveItems } from "@/lib/useLiveItems";
 import { BillPrintActions } from "@/components/BillPrintActions";
 import { PaperStatus } from "@/components/PaperStatus";
 import { Card } from "@/components/Card";
@@ -29,7 +30,7 @@ import { PaymentQrPanel } from "@/components/PaymentQrPanel";
 import { SendInvoiceButton } from "@/components/SendInvoiceButton";
 import { deleteDraft, listDrafts, saveDraft, type BillingDraft, type BillingDraftLine } from "@/lib/billingDrafts";
 import { round2 } from "@/lib/upi";
-import { queueBill, getQueuedBills, flushBillQueue, removeQueuedBill, type QueuedBill } from "@/lib/offlineQueue";
+import { queueBill, getQueuedBills, flushBillQueue, protectOfflineStorage, removeQueuedBill, type QueuedBill } from "@/lib/offlineQueue";
 
 type PaymentType = "cash" | "daily_credit" | "upi" | "card" | "credit";
 
@@ -61,7 +62,11 @@ function pendingQty(line: OrderLine | undefined): number {
 export default function BillingPage() {
   const session = useRequireSession(["super_admin", "owner", "operator"]);
   const [printOnSave, setPrintOnSave] = useState(false);
-  const [items, setItems] = useState<Item[]>([]);
+  const { items, refreshItems, priceChange, clearPriceChange } = useLiveItems(session?.token, {
+    onFirstLoad: (loaded) => {
+      if (loaded.length > 0) setLineItemCode(loaded[0].code);
+    },
+  });
   const [customers, setCustomers] = useState<Customer[]>([]);
   // The vehicle box asks the server as you type — the vehicle master (100,000+ numbers) is far
   // too big to load. `vehicleLookedUpFor` is the number the on-file answer belongs to.
@@ -94,7 +99,12 @@ export default function BillingPage() {
   const [pendingOrders, setPendingOrders] = useState<Order[]>([]);
   // The customer purchase order this bill is drawing on (picked from pendingOrders), if any.
   const [selectedOrderNo, setSelectedOrderNo] = useState<number | null>(null);
-  const [lines, setLines] = useState<BillingDraftLine[]>([]);
+  const [storedLines, setLines] = useState<BillingDraftLine[]>([]);
+  // A line typed in rupees stays that many rupees if its price changes before the bill is saved.
+  const lines = storedLines.map((l) => {
+    const rate = items.find((i) => i.code === l.item_code)?.price_retail ?? 0;
+    return l.amount !== undefined && rate > 0 ? { ...l, qty: Number((l.amount / rate).toFixed(QTY_DECIMALS)) } : l;
+  });
   const [invoice, setInvoice] = useState<SettleResponse | null>(null);
   // Snapshot of who the bill was for, captured before resetForm() clears customerCode/
   // customerInfo — SendInvoiceButton (WhatsApp Invoice Module) needs it after the form resets.
@@ -193,19 +203,15 @@ export default function BillingPage() {
 
   useEffect(() => {
     if (!session) return;
-    api
-      .listItems(session.token)
-      .then((data) => {
-        setItems(data);
-        if (data.length > 0) setLineItemCode(data[0].code);
-      })
-      .catch(() => undefined);
     api.listCustomers(session.token).then(setCustomers).catch(() => undefined);
     api.listPumps(session.token).then(setPumps).catch(() => undefined);
     api.getTenant(session.token).then(setTenant).catch(() => undefined);
     api
       .getSettings(session.token)
-      .then((s) => setOfflineModeAllowed(s.OFFLINEMODE === "YES"))
+      .then((s) => {
+        setOfflineModeAllowed(s.OFFLINEMODE === "YES");
+        if (s.OFFLINEMODE === "YES") void protectOfflineStorage();
+      })
       .catch(() => undefined);
     refreshBusinessDate();
     refreshRecentBills();
@@ -455,6 +461,7 @@ export default function BillingPage() {
 
   function resetForm() {
     lastAttempt.current = null;
+    clearPriceChange();
     setLines([]);
     setPaymentType("cash");
     setCustomerCode("");
@@ -587,7 +594,7 @@ export default function BillingPage() {
     const { clientRef } = lastAttempt.current;
 
     try {
-      const result = await api.createWalkInBill(session.token, { ...bill, clientRef });
+      const result = await api.createWalkInBill(session.token, { ...bill, clientRef, expectedTotal: grandTotal });
       setInvoice(result);
       setPrintOnSave(autoPrint);
       setInvoiceCustomer(isAccountSale(paymentType) ? customerInfo : null);
@@ -596,10 +603,13 @@ export default function BillingPage() {
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message);
+        void refreshItems(); // a refusal can mean a price changed
       } else if (offlineModeAllowed) {
         // Network unreachable (server rejected nothing — never got there) rather than a
         // validation failure, and the admin has allowed offline billing — queue it locally.
-        await queueBill({ ...bill, clientRef, queuedAt: new Date().toISOString() });
+        // The rate goes with it: the customer pays what's on screen now, whatever it is by the sync.
+        const soldLines = billLines.map((l) => ({ ...l, rate: rateFor(l.item_code) || undefined }));
+        await queueBill({ ...bill, lines: soldLines, clientRef, queuedAt: new Date().toISOString() });
         setQueuedNotice("Offline — bill queued, will sync automatically once back online.");
         resetForm();
         refreshQueuedBills();
@@ -770,7 +780,7 @@ export default function BillingPage() {
                     {new Date(b.queuedAt).toLocaleString()} · {saleTypeLabel(b.paymentType)}
                     {b.customerCode && ` · ${b.customerCode}`}
                     {b.vehicleNo && ` · ${b.vehicleNo}`} ·{" "}
-                    {b.lines.map((l) => `${l.qty} × ${l.item_code}`).join(", ")}
+                    {b.lines.map((l) => `${l.qty} × ${l.item_code}${l.rate ? ` at ₹${l.rate.toFixed(2)}` : ""}`).join(", ")}
                     <span className="block text-error">{b.rejected}</span>
                   </span>
                   <span className="flex gap-3">
@@ -1206,6 +1216,7 @@ export default function BillingPage() {
           </table>
 
           {error && <p className="mt-3 text-sm text-error">{error}</p>}
+          {priceChange && <p role="status" className="mt-3 text-sm font-medium text-warning">{priceChange}</p>}
           {queuedNotice && waitingBills.length > 0 && <p className="mt-3 text-sm text-warning">{queuedNotice}</p>}
 
           <div className="mt-4 flex flex-wrap gap-2">

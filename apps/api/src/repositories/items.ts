@@ -110,6 +110,18 @@ export const itemsRepo = {
     return itemsRepo.get(code);
   },
 
+  /** Whether `rate` was this item's price at some time in the last `days` days, by the server's clock. */
+  hadPriceWithin(code: string, rate: number, days: number): boolean {
+    return (
+      db
+        .prepare(
+          `SELECT 1 FROM item_past_prices
+           WHERE item_code = ? AND abs(price_retail - ?) < 0.000001 AND replaced_at >= datetime('now', ?) LIMIT 1`,
+        )
+        .get(code, rate, `-${days} days`) !== undefined
+    );
+  },
+
   /** Legacy PUR_VAL semantics: item master always carries the *last* purchase cost. */
   updatePurchaseValue(code: string, purchaseValue: number): Item | undefined {
     const item = itemsRepo.get(code);

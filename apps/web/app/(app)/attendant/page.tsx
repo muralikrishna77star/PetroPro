@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, type Item, type Pump, type SettleResponse, type Tenant } from "@/lib/api";
+import { api, ApiError, type Pump, type SettleResponse, type Tenant } from "@/lib/api";
 import { useRequireSession } from "@/lib/useSession";
+import { useLiveItems } from "@/lib/useLiveItems";
 import { shownBillNo } from "@/lib/billNumber";
 import { Card } from "@/components/Card";
 import { Combobox } from "@/components/ui/Combobox";
@@ -44,7 +45,12 @@ function printPumpSlip(entry: LastEntry, tenantName: string) {
 
 export default function AttendantPage() {
   const session = useRequireSession(["super_admin", "owner", "field_operator"]);
-  const [items, setItems] = useState<Item[]>([]);
+  const { items, refreshItems, priceChange, clearPriceChange } = useLiveItems(session?.token, {
+    onFirstLoad: (loaded) => {
+      if (loaded.length > 0) setItemCode(loaded[0].code);
+    },
+    onFirstFailure: () => setMessage({ kind: "error", text: "Could not load items" }),
+  });
   const [pumps, setPumps] = useState<Pump[]>([]);
   const [mode, setMode] = useState<Mode>("queue");
   const [settlePaymentType, setSettlePaymentType] = useState<SettlePaymentType>("cash");
@@ -56,9 +62,9 @@ export default function AttendantPage() {
   const [vehicleNo, setVehicleNo] = useState("");
   const [pumpCode, setPumpCode] = useState("");
   const [itemCode, setItemCode] = useState("");
-  const [qty, setQty] = useState("");
-  const [amount, setAmount] = useState("");
-  // Amount and litres are two views of the same fill. This is the one that was typed.
+  // Amount and litres are two views of the same fill: what was typed, and in which box. The other
+  // is worked out from the current rate.
+  const [typed, setTyped] = useState("");
   const [enteredBy, setEnteredBy] = useState<"qty" | "amount">("amount");
   const [odometer, setOdometer] = useState("");
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
@@ -89,13 +95,6 @@ export default function AttendantPage() {
 
   useEffect(() => {
     if (!session) return;
-    api
-      .listItems(session.token)
-      .then((data) => {
-        setItems(data);
-        if (data.length > 0) setItemCode(data[0].code);
-      })
-      .catch(() => setMessage({ kind: "error", text: "Could not load items" }));
     api.listPumps(session.token).then(setPumps).catch(() => undefined);
     api.getTenant(session.token).then(setTenant).catch(() => undefined);
 
@@ -126,28 +125,26 @@ export default function AttendantPage() {
 
   const rateOf = (code: string) => items.find((i) => i.code === code)?.price_retail ?? 0;
 
-  function fillFrom(by: "qty" | "amount", value: string, rate: number) {
+  function fillFrom(by: "qty" | "amount", value: string) {
     setEnteredBy(by);
-    const other = rate > 0 && Number(value) > 0 ? (by === "qty" ? (Number(value) * rate).toFixed(2) : (Number(value) / rate).toFixed(3)) : "";
-    setQty(by === "qty" ? value : other);
-    setAmount(by === "amount" ? value : other);
+    setTyped(value);
   }
 
-  function selectItem(code: string) {
-    setItemCode(code);
-    fillFrom(enteredBy, enteredBy === "qty" ? qty : amount, rateOf(code));
-  }
+  const rate = rateOf(itemCode);
+  const canConvert = rate > 0 && Number(typed) > 0;
+  const qty = enteredBy === "qty" ? typed : canConvert ? (Number(typed) / rate).toFixed(3) : "";
+  const amount = enteredBy === "amount" ? typed : canConvert ? (Number(typed) * rate).toFixed(2) : "";
 
   function clearEntry() {
     setVehicleNo("");
-    setQty("");
-    setAmount("");
+    setTyped("");
     setOdometer("");
+    clearPriceChange();
     setUpiConfirmedFor(null);
   }
 
   // What the fill costs, and so what a UPI QR code asks for and the bill comes to.
-  const payable = round2(enteredBy === "amount" ? Number(amount) : Number(qty) * rateOf(itemCode));
+  const payable = round2(enteredBy === "amount" ? Number(amount) : Number(qty) * rate);
   const upiConfirmed = payable > 0 && upiConfirmedFor === payable;
 
   async function handleSubmit(e: React.FormEvent) {
@@ -174,6 +171,7 @@ export default function AttendantPage() {
           paymentType: settlePaymentType,
           vehicleNo: vehicle,
           pumpCode: pumpCode || undefined,
+          expectedTotal: payable,
           lines: [
             {
               item_code: itemCode,
@@ -190,6 +188,7 @@ export default function AttendantPage() {
         clearEntry();
       } catch (err) {
         setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not settle bill — check connectivity and try again, or switch to “Send to cashier”" });
+        void refreshItems(); // a refusal can mean a price changed
       } finally {
         setSubmitting(false);
       }
@@ -306,7 +305,7 @@ export default function AttendantPage() {
             <Combobox
               options={items.map((item) => ({ value: item.code, label: item.name }))}
               value={itemCode}
-              onChange={selectItem}
+              onChange={setItemCode}
               placeholder="Type to search items..."
             />
           </div>
@@ -322,7 +321,7 @@ export default function AttendantPage() {
                 min="0"
                 className="w-full rounded-lg border border-border px-3 py-2 text-sm bg-bg-elevated"
                 value={amount}
-                onChange={(e) => fillFrom("amount", e.target.value, rateOf(itemCode))}
+                onChange={(e) => fillFrom("amount", e.target.value)}
                 required
               />
             </div>
@@ -336,7 +335,7 @@ export default function AttendantPage() {
                 min="0"
                 className="w-full rounded-lg border border-border px-3 py-2 text-sm bg-bg-elevated"
                 value={qty}
-                onChange={(e) => fillFrom("qty", e.target.value, rateOf(itemCode))}
+                onChange={(e) => fillFrom("qty", e.target.value)}
                 required
               />
             </div>
@@ -412,6 +411,7 @@ export default function AttendantPage() {
             </div>
           )}
 
+          {priceChange && <p role="status" className="text-sm font-medium text-warning">{priceChange}</p>}
           {message && (
             <div className={`text-sm ${message.kind === "ok" ? "text-success" : "text-error"}`}>
               <p>{message.text}</p>

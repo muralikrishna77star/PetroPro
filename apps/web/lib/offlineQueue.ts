@@ -31,7 +31,7 @@ export interface QueuedBill {
   /** The customer purchase order this bill draws on, if any. */
   fulfillOrderNo?: number;
   pumpCode?: string;
-  lines: { item_code: string; qty: number; amount?: number; odometer?: number; odometerOpening?: number; orderLineId?: number }[];
+  lines: { item_code: string; qty: number; amount?: number; rate?: number; odometer?: number; odometerOpening?: number; orderLineId?: number }[];
   queuedAt: string;
   /** Why the server refused this bill. It stays on the device, and out of the automatic sync, until
    *  the cashier tries it again or discards it: the sale happened, so it mustn't just vanish. */
@@ -126,6 +126,18 @@ export async function flushQueue(token: string): Promise<{ synced: number; remai
 
   const remaining = (await getQueuedEntries()).length;
   return { synced, remaining };
+}
+
+/** Asks the browser not to clear this site's storage when the device runs low on space, since
+ *  bills made offline exist nowhere else until they sync. The browser decides, mostly by whether
+ *  PetroPro is installed or used often, and it can't stop someone clearing the data themselves. */
+export async function protectOfflineStorage(): Promise<boolean> {
+  try {
+    if (!navigator.storage?.persist) return false;
+    return (await navigator.storage.persisted()) || (await navigator.storage.persist());
+  } catch {
+    return false;
+  }
 }
 
 export async function queueBill(bill: QueuedBill): Promise<void> {

@@ -705,4 +705,23 @@ export function applySchema(db: DatabaseSync): void {
   db.exec(
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_bills_client_ref ON bills(client_ref) WHERE client_ref IS NOT NULL",
   );
+
+  // Every price an item had before its current one, and when it was replaced. A bill made offline is
+  // charged at the rate it was sold at, and this is how the server knows that rate was real
+  // (services/billing.ts). A trigger, so no way of changing a price can miss it: the catalog, a rate
+  // change, or a Petbill refresh.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS item_past_prices (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      item_code TEXT NOT NULL,
+      price_retail REAL NOT NULL,
+      replaced_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_item_past_prices ON item_past_prices(item_code, replaced_at);
+    CREATE TRIGGER IF NOT EXISTS trg_item_past_prices AFTER UPDATE OF price_retail ON items
+    WHEN OLD.price_retail IS NOT NEW.price_retail
+    BEGIN
+      INSERT INTO item_past_prices (item_code, price_retail) VALUES (OLD.code, OLD.price_retail);
+    END;
+  `);
 }
