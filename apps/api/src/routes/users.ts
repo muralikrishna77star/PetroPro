@@ -1,11 +1,13 @@
 import crypto from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import { usersRepo, type Role } from "../repositories/users.js";
+import { PASSWORD_VIEWABLE_ROLES, usersRepo, type Role } from "../repositories/users.js";
 import { hashPassword } from "../services/auth.js";
+import { passwordProblem, staffPasswordVault } from "../services/passwordVault.js";
 import { auditLogsRepo } from "../repositories/auditLogs.js";
 import { authSessionsRepo } from "../repositories/authSessions.js";
 
 const ROLES: Role[] = ["super_admin", "owner", "operator", "field_operator"];
+const STAFF_PASSWORD_MIN = 6;
 const BILLING_ONLY_ROLE_ERROR = "Billing screen only is for cashier (operator) accounts";
 
 /** Ends every login a user has, and records it. */
@@ -64,6 +66,7 @@ export default async function userRoutes(fastify: FastifyInstance) {
         user_id,
         name,
         password_hash: hashPassword(tempPassword),
+        password_enc: staffPasswordVault.encrypt(tempPassword),
         role,
         email: normalizedEmail,
         billing_only: billing_only === true,
@@ -193,7 +196,35 @@ export default async function userRoutes(fastify: FastifyInstance) {
     },
   );
 
-  fastify.post<{ Params: { id: string } }>(
+  // The owner and Super Admin can look a cashier's or pump attendant's password up, to remind them.
+  // Each look is in the audit log. `password` is null when it was set before passwords were kept:
+  // reset or change it to see it.
+  fastify.get<{ Params: { id: string } }>(
+    "/users/:id/password",
+    { preHandler: fastify.requireRole("super_admin", "owner") },
+    async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const user = usersRepo.getById(request.params.id);
+      if (!user) return reply.code(404).send({ error: "User not found" });
+      if (!PASSWORD_VIEWABLE_ROLES.includes(user.role)) {
+        return reply.code(403).send({ error: "Only a cashier's or pump attendant's password can be shown" });
+      }
+      const password = staffPasswordVault.decrypt(user.password_enc);
+      if (password !== null) {
+        auditLogsRepo.record({
+          user_id: request.user.sub,
+          action: "view_user_password",
+          entity_type: "user",
+          entity_id: user.user_id,
+        });
+      }
+      return { user_id: user.user_id, password };
+    },
+  );
+
+  // Sets the password typed on the Users page, or makes one up when none is given, and ends every
+  // login the user has.
+  fastify.post<{ Params: { id: string }; Body: { password?: string } | null }>(
     "/users/:id/reset-password",
     { preHandler: fastify.requireRole("super_admin", "owner") },
     async (request, reply) => {
@@ -203,16 +234,22 @@ export default async function userRoutes(fastify: FastifyInstance) {
       if (!usersRepo.getById(request.params.id)) {
         return reply.code(404).send({ error: "User not found" });
       }
-      const tempPassword = generateTempPassword();
-      usersRepo.setPasswordHash(request.params.id, hashPassword(tempPassword));
+      const typed = request.body?.password;
+      if (typed !== undefined) {
+        const problem = typeof typed === "string" ? passwordProblem(typed, STAFF_PASSWORD_MIN) : "The password must be text";
+        if (problem) return reply.code(400).send({ error: problem });
+      }
+      const tempPassword = typed ?? generateTempPassword();
+      usersRepo.setPasswordHash(request.params.id, hashPassword(tempPassword), staffPasswordVault.encrypt(tempPassword));
       auditLogsRepo.record({
         user_id: request.user.sub,
         action: "reset_password",
         entity_type: "user",
         entity_id: request.params.id,
+        details: { chosen_by_staff: typed !== undefined },
       });
-      revokeSessions(request.user.sub, request.params.id, "password_reset");
-      return { user_id: request.params.id, temporaryPassword: tempPassword };
+      const signedOut = revokeSessions(request.user.sub, request.params.id, "password_reset");
+      return { user_id: request.params.id, temporaryPassword: tempPassword, signedOut };
     },
   );
 }

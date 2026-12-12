@@ -8,6 +8,7 @@ import { Card } from "@/components/Card";
 import { Combobox } from "@/components/ui/Combobox";
 import { PaymentQrPanel } from "@/components/PaymentQrPanel";
 import { queueEntry, getQueuedEntries, flushQueue } from "@/lib/offlineQueue";
+import { round2 } from "@/lib/upi";
 import { printReferenceSlip } from "@/lib/printSlip";
 import { BillPrintActions } from "@/components/BillPrintActions";
 
@@ -26,6 +27,8 @@ interface LastEntry {
   qty: number;
   rate: number;
   time: string;
+  /** What the customer's UPI QR code asks for. 0 when they're paying at the counter. */
+  upiAmount: number;
 }
 
 function printPumpSlip(entry: LastEntry, tenantName: string) {
@@ -45,11 +48,18 @@ export default function AttendantPage() {
   const [pumps, setPumps] = useState<Pump[]>([]);
   const [mode, setMode] = useState<Mode>("queue");
   const [settlePaymentType, setSettlePaymentType] = useState<SettlePaymentType>("cash");
-  const [upiConfirmed, setUpiConfirmed] = useState(false);
+  // The amount confirmed as received by UPI: changing the entry needs a new check.
+  const [upiConfirmedFor, setUpiConfirmedFor] = useState<number | null>(null);
+  // Send to cashier: the customer pays by UPI here at the pump, and the cashier confirms it.
+  const [queueUpi, setQueueUpi] = useState(false);
+  const [printOnSettle, setPrintOnSettle] = useState(false);
   const [vehicleNo, setVehicleNo] = useState("");
   const [pumpCode, setPumpCode] = useState("");
   const [itemCode, setItemCode] = useState("");
   const [qty, setQty] = useState("");
+  const [amount, setAmount] = useState("");
+  // Amount and litres are two views of the same fill. This is the one that was typed.
+  const [enteredBy, setEnteredBy] = useState<"qty" | "amount">("amount");
   const [odometer, setOdometer] = useState("");
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [lastEntry, setLastEntry] = useState<LastEntry | null>(null);
@@ -106,18 +116,49 @@ export default function AttendantPage() {
     setMessage(null);
     setLastEntry(null);
     setSettledInvoice(null);
-    setUpiConfirmed(false);
+    setUpiConfirmedFor(null);
   }
 
   function selectSettlePaymentType(next: SettlePaymentType) {
     setSettlePaymentType(next);
-    setUpiConfirmed(false);
+    setUpiConfirmedFor(null);
   }
+
+  const rateOf = (code: string) => items.find((i) => i.code === code)?.price_retail ?? 0;
+
+  function fillFrom(by: "qty" | "amount", value: string, rate: number) {
+    setEnteredBy(by);
+    const other = rate > 0 && Number(value) > 0 ? (by === "qty" ? (Number(value) * rate).toFixed(2) : (Number(value) / rate).toFixed(3)) : "";
+    setQty(by === "qty" ? value : other);
+    setAmount(by === "amount" ? value : other);
+  }
+
+  function selectItem(code: string) {
+    setItemCode(code);
+    fillFrom(enteredBy, enteredBy === "qty" ? qty : amount, rateOf(code));
+  }
+
+  function clearEntry() {
+    setVehicleNo("");
+    setQty("");
+    setAmount("");
+    setOdometer("");
+    setUpiConfirmedFor(null);
+  }
+
+  // What the fill costs, and so what a UPI QR code asks for and the bill comes to.
+  const payable = round2(enteredBy === "amount" ? Number(amount) : Number(qty) * rateOf(itemCode));
+  const upiConfirmed = payable > 0 && upiConfirmedFor === payable;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!session) return;
+    const print = ((e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value === "print";
     if (mode === "settle" && settlePaymentType === "upi" && !upiConfirmed) return;
+    if (!(payable > 0)) {
+      setMessage({ kind: "error", text: "Enter the amount or litres. If both are filled in, this item has no rate set." });
+      return;
+    }
     setMessage(null);
     setSettledInvoice(null);
     setSubmitting(true);
@@ -133,14 +174,20 @@ export default function AttendantPage() {
           paymentType: settlePaymentType,
           vehicleNo: vehicle,
           pumpCode: pumpCode || undefined,
-          lines: [{ item_code: itemCode, qty: qtyNum ?? 0, odometer: odometerNum }],
+          lines: [
+            {
+              item_code: itemCode,
+              qty: qtyNum ?? 0,
+              // By rupees, or by UPI: the bill comes to exactly what was typed or paid.
+              amount: enteredBy === "amount" || settlePaymentType === "upi" ? payable : undefined,
+              odometer: odometerNum,
+            },
+          ],
         });
+        setPrintOnSettle(print);
         setSettledInvoice(result);
         setMessage({ kind: "ok", text: `Bill #${shownBillNo(result.bill)} settled — ₹${result.bill.grand_total.toFixed(2)}` });
-        setVehicleNo("");
-        setQty("");
-        setOdometer("");
-        setUpiConfirmed(false);
+        clearEntry();
       } catch (err) {
         setMessage({ kind: "error", text: err instanceof ApiError ? err.message : "Could not settle bill — check connectivity and try again, or switch to “Send to cashier”" });
       } finally {
@@ -150,21 +197,25 @@ export default function AttendantPage() {
     }
 
     const clientRef = crypto.randomUUID();
+    const byAmount = enteredBy === "amount" || queueUpi;
     const entry = {
       vehicle_no: vehicle,
       item_code: itemCode,
-      qty: qtyNum,
+      qty: byAmount ? undefined : qtyNum,
+      amount: byAmount ? payable : undefined,
       odometer: odometerNum,
       pump_code: pumpCode || undefined,
+      payment_type: queueUpi ? ("upi" as const) : undefined,
     };
     const newLastEntry: LastEntry | null =
-      item && entry.qty
+      item && qtyNum
         ? {
             vehicleNo: entry.vehicle_no,
             itemName: item.name,
-            qty: entry.qty,
+            qty: qtyNum,
             rate: item.price_retail,
             time: new Date().toLocaleTimeString(),
+            upiAmount: queueUpi ? payable : 0,
           }
         : null;
 
@@ -172,9 +223,7 @@ export default function AttendantPage() {
       await api.createPendingTransaction(session.token, { ...entry, client_ref: clientRef });
       setMessage({ kind: "ok", text: `Sent to cashier queue: ${entry.vehicle_no}` });
       setLastEntry(newLastEntry);
-      setVehicleNo("");
-      setQty("");
-      setOdometer("");
+      clearEntry();
     } catch (err) {
       if (err instanceof ApiError) {
         setMessage({ kind: "error", text: err.message });
@@ -183,9 +232,7 @@ export default function AttendantPage() {
         await queueEntry({ ...entry, clientRef, queuedAt: new Date().toISOString() });
         setMessage({ kind: "ok", text: `Offline — queued for ${entry.vehicle_no}, will sync automatically` });
         setLastEntry(newLastEntry);
-        setVehicleNo("");
-        setQty("");
-        setOdometer("");
+        clearEntry();
         refreshQueuedCount();
       }
     } finally {
@@ -259,22 +306,40 @@ export default function AttendantPage() {
             <Combobox
               options={items.map((item) => ({ value: item.code, label: item.name }))}
               value={itemCode}
-              onChange={setItemCode}
+              onChange={selectItem}
               placeholder="Type to search items..."
             />
           </div>
 
-          <div>
-            <label className="mb-1 block text-sm font-medium">Quantity (litres)</label>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              className="w-full rounded-lg border border-border px-3 py-2 text-sm  bg-bg-elevated"
-              value={qty}
-              onChange={(e) => setQty(e.target.value)}
-              required
-            />
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="fill-amount" className="mb-1 block text-sm font-medium">Amount (₹)</label>
+              <input
+                id="fill-amount"
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min="0"
+                className="w-full rounded-lg border border-border px-3 py-2 text-sm bg-bg-elevated"
+                value={amount}
+                onChange={(e) => fillFrom("amount", e.target.value, rateOf(itemCode))}
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor="fill-qty" className="mb-1 block text-sm font-medium">or Litres</label>
+              <input
+                id="fill-qty"
+                type="number"
+                inputMode="decimal"
+                step="0.001"
+                min="0"
+                className="w-full rounded-lg border border-border px-3 py-2 text-sm bg-bg-elevated"
+                value={qty}
+                onChange={(e) => fillFrom("qty", e.target.value, rateOf(itemCode))}
+                required
+              />
+            </div>
           </div>
 
           <div>
@@ -287,6 +352,33 @@ export default function AttendantPage() {
               onChange={(e) => setOdometer(e.target.value)}
             />
           </div>
+
+          {mode === "queue" && (
+            <div>
+              <label className="mb-1 block text-sm font-medium">Payment</label>
+              <div className="flex gap-1 rounded-lg border border-border p-1">
+                {[false, true].map((upi) => (
+                  <button
+                    key={String(upi)}
+                    type="button"
+                    aria-pressed={queueUpi === upi}
+                    onClick={() => setQueueUpi(upi)}
+                    className={`flex-1 rounded-md py-2 text-sm font-medium transition-colors ${
+                      queueUpi === upi ? "bg-primary text-white" : "text-fg-muted hover:bg-card-hover"
+                    }`}
+                  >
+                    {upi ? "UPI here" : "At the counter"}
+                  </button>
+                ))}
+              </div>
+              {queueUpi && (
+                <div className="mt-2">
+                  <PaymentQrPanel tenant={tenant} amount={payable} note={vehicleNo} />
+                  <p className="text-xs text-fg-muted">The cashier checks that the money arrived, then makes the bill.</p>
+                </div>
+              )}
+            </div>
+          )}
 
           {mode === "settle" && (
             <div>
@@ -310,9 +402,11 @@ export default function AttendantPage() {
               </p>
               {settlePaymentType === "upi" && (
                 <PaymentQrPanel
-                  qrCode={tenant?.payment_qr_code ?? null}
+                  tenant={tenant}
+                  amount={payable}
+                  note={vehicleNo}
                   confirmed={upiConfirmed}
-                  onConfirmChange={setUpiConfirmed}
+                  onConfirmChange={(received) => setUpiConfirmedFor(received ? payable : null)}
                 />
               )}
             </div>
@@ -321,6 +415,12 @@ export default function AttendantPage() {
           {message && (
             <div className={`text-sm ${message.kind === "ok" ? "text-success" : "text-error"}`}>
               <p>{message.text}</p>
+              {message.kind === "ok" && mode === "queue" && lastEntry && lastEntry.upiAmount > 0 && !(payable > 0) && (
+                <div className="mt-2 text-fg">
+                  <p className="mb-1">If {lastEntry.vehicleNo} hasn&apos;t paid yet, the QR code is still here:</p>
+                  <PaymentQrPanel tenant={tenant} amount={lastEntry.upiAmount} note={lastEntry.vehicleNo} />
+                </div>
+              )}
               {message.kind === "ok" && mode === "queue" && lastEntry && (
                 <button
                   type="button"
@@ -331,18 +431,31 @@ export default function AttendantPage() {
                 </button>
               )}
               {message.kind === "ok" && mode === "settle" && settledInvoice && (
-                <BillPrintActions key={settledInvoice.bill.bill_no} billNo={settledInvoice.bill.bill_no} token={session.token} justFinalized />
+                <BillPrintActions key={settledInvoice.bill.bill_no} billNo={settledInvoice.bill.bill_no} token={session.token} justFinalized autoPrint={printOnSettle} />
               )}
             </div>
           )}
 
-          <button
-            type="submit"
-            disabled={submitting || (mode === "settle" && settlePaymentType === "upi" && !upiConfirmed)}
-            className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary/90 disabled:opacity-50"
-          >
-            {submitting ? "Sending..." : mode === "settle" ? "Settle & print" : "Send to cashier"}
-          </button>
+          <div className="flex gap-2">
+            {mode === "settle" && (
+              <button
+                type="submit"
+                value="save"
+                disabled={submitting || (settlePaymentType === "upi" && !upiConfirmed)}
+                className="flex-1 rounded-lg border border-primary px-4 py-2 text-sm font-medium text-primary transition-colors hover:bg-primary/10 disabled:opacity-50"
+              >
+                Settle
+              </button>
+            )}
+            <button
+              type="submit"
+              value={mode === "settle" ? "print" : "send"}
+              disabled={submitting || (mode === "settle" && settlePaymentType === "upi" && !upiConfirmed)}
+              className="flex-1 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary/90 disabled:opacity-50"
+            >
+              {submitting ? "Sending..." : mode === "settle" ? "Settle & print" : "Send to cashier"}
+            </button>
+          </div>
         </Card>
       </div>
     </div>

@@ -28,6 +28,7 @@ import { Combobox } from "@/components/ui/Combobox";
 import { PaymentQrPanel } from "@/components/PaymentQrPanel";
 import { SendInvoiceButton } from "@/components/SendInvoiceButton";
 import { deleteDraft, listDrafts, saveDraft, type BillingDraft, type BillingDraftLine } from "@/lib/billingDrafts";
+import { round2 } from "@/lib/upi";
 import { queueBill, getQueuedBills, flushBillQueue } from "@/lib/offlineQueue";
 
 type PaymentType = "cash" | "daily_credit" | "upi" | "card" | "credit";
@@ -74,7 +75,8 @@ export default function BillingPage() {
   const [pumps, setPumps] = useState<Pump[]>([]);
   const [tenant, setTenant] = useState<Tenant | null>(null);
   const [paymentType, setPaymentType] = useState<PaymentType>("cash");
-  const [upiConfirmed, setUpiConfirmed] = useState(false);
+  // The total the cashier confirmed as received by UPI: a change to the bill needs a new check.
+  const [upiConfirmedFor, setUpiConfirmedFor] = useState<number | null>(null);
   const [customerCode, setCustomerCode] = useState("");
   const [customerInfo, setCustomerInfo] = useState<Customer | null>(null);
   const [vehicleNo, setVehicleNo] = useState("");
@@ -84,6 +86,8 @@ export default function BillingPage() {
   const lineItemCodeRef = useRef<HTMLInputElement>(null);
   const [lineQty, setLineQty] = useState("");
   const [lineAmount, setLineAmount] = useState("");
+  // Whether the line was entered by rupees rather than quantity.
+  const [lineByAmount, setLineByAmount] = useState(false);
   const [lineTrackMileage, setLineTrackMileage] = useState(false);
   const [lineOdoOpening, setLineOdoOpening] = useState("");
   const [lineOdoClosing, setLineOdoClosing] = useState("");
@@ -304,7 +308,7 @@ export default function BillingPage() {
   function selectPaymentType(next: PaymentType) {
     const previous = paymentType;
     setPaymentType(next);
-    setUpiConfirmed(false);
+    setUpiConfirmedFor(null);
     if (next !== "credit") {
       setOrderNo("");
       // Purchase orders are credit-only, so their lines go with the credit sale type.
@@ -341,12 +345,14 @@ export default function BillingPage() {
   // the selected item's rate, so a cashier can enter "₹500 of petrol" just as easily as a litre count.
   function handleQtyChange(value: string) {
     setLineQty(value);
+    setLineByAmount(false);
     const rate = rateFor(lineItemCode);
     setLineAmount(rate > 0 && value ? (Number(value) * rate).toFixed(2) : "");
   }
 
   function handleAmountChange(value: string) {
     setLineAmount(value);
+    setLineByAmount(value !== "");
     const rate = rateFor(lineItemCode);
     setLineQty(rate > 0 && value ? (Number(value) / rate).toFixed(QTY_DECIMALS) : "");
   }
@@ -355,6 +361,7 @@ export default function BillingPage() {
     setLineItemCode(code);
     const rate = rateFor(code);
     if (lineQty) {
+      setLineByAmount(false);
       setLineAmount(rate > 0 ? (Number(lineQty) * rate).toFixed(2) : "");
     } else if (lineAmount) {
       setLineQty(rate > 0 ? (Number(lineAmount) / rate).toFixed(QTY_DECIMALS) : "");
@@ -417,6 +424,7 @@ export default function BillingPage() {
       {
         item_code: lineItemCode,
         qty: Number(lineQty),
+        ...(lineByAmount ? { amount: Number(lineAmount) } : {}),
         ...(lineTrackMileage
           ? { odometerOpening: Number(lineOdoOpening), odometerClosing: Number(lineOdoClosing) }
           : {}),
@@ -447,7 +455,7 @@ export default function BillingPage() {
     setCustomerInfo(null);
     setVehicleNo("");
     setOrderNo("");
-    setUpiConfirmed(false);
+    setUpiConfirmedFor(null);
     setPendingOrders([]);
     setSelectedOrderNo(null);
   }
@@ -455,6 +463,7 @@ export default function BillingPage() {
   function resetEntryRow() {
     setLineQty("");
     setLineAmount("");
+    setLineByAmount(false);
     setLineTrackMileage(false);
     setLineOdoOpening("");
     setLineOdoClosing("");
@@ -469,7 +478,12 @@ export default function BillingPage() {
     setError(null);
   }
 
-  const grandTotal = lines.reduce((sum, l) => sum + rateFor(l.item_code) * l.qty, 0);
+  // A line entered by rupees is billed at exactly that on a UPI sale, so the QR code asks for the
+  // amount the cashier typed and not a few paise off it.
+  const exactAmount = (l: BillingDraftLine) => (paymentType === "upi" && l.orderLineId === undefined ? l.amount : undefined);
+  const lineAmountOf = (l: BillingDraftLine) => exactAmount(l) ?? round2(rateFor(l.item_code) * l.qty);
+  const grandTotal = round2(lines.reduce((sum, l) => sum + lineAmountOf(l), 0));
+  const upiConfirmed = grandTotal > 0 && upiConfirmedFor === grandTotal;
 
   // A Daily Creditor's position for this bill, checked again by the server when it's saved.
   // Asked again as the bill's total changes.
@@ -547,6 +561,7 @@ export default function BillingPage() {
     const billLines = lines.map((l) => ({
       item_code: l.item_code,
       qty: l.qty,
+      amount: exactAmount(l),
       odometer: l.odometerClosing,
       odometerOpening: l.odometerOpening,
       orderLineId: l.orderLineId,
@@ -610,7 +625,7 @@ export default function BillingPage() {
     setSelectedOrderNo(draft.fulfillOrderNo ?? null);
     setPumpCode(draft.pumpCode);
     setLines(draft.lines);
-    setUpiConfirmed(false);
+    setUpiConfirmedFor(null);
     deleteDraft(draft.id);
     setDrafts(listDrafts());
   }
@@ -783,9 +798,11 @@ export default function BillingPage() {
 
             {paymentType === "upi" && (
               <PaymentQrPanel
-                qrCode={tenant?.payment_qr_code ?? null}
+                tenant={tenant}
+                amount={grandTotal}
+                note={vehicleNo}
                 confirmed={upiConfirmed}
-                onConfirmChange={setUpiConfirmed}
+                onConfirmChange={(received) => setUpiConfirmedFor(received ? grandTotal : null)}
               />
             )}
           </div>
@@ -1050,7 +1067,7 @@ export default function BillingPage() {
                       )}
                     </td>
                     <td className="py-2 pr-4">₹{rate.toFixed(2)}</td>
-                    <td className="py-2 pr-4">₹{(rate * line.qty).toFixed(2)}</td>
+                    <td className="py-2 pr-4">₹{lineAmountOf(line).toFixed(2)}</td>
                     <td className="py-2 pr-4">
                       <button onClick={() => removeLine(i)} className="text-error hover:underline">
                         Remove

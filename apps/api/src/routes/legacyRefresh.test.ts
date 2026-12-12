@@ -242,6 +242,8 @@ test("preview changes nothing; the refresh replaces the period, updates masters 
   const kp = await login("KP", "482913");
   assert.equal(kp.statusCode, 200);
   assert.equal(kp.json().user.role, "operator");
+  assert.equal((await call("GET", "/users/KP/password")).json().password, "482913", "the owner can look up a Petbill password");
+  assert.equal((db.prepare("SELECT password_enc AS e FROM users WHERE user_id = 'boss'").get() as { e: string | null }).e, null);
   assert.equal((db.prepare("SELECT role FROM users WHERE user_id = 'boss'").get() as { role: string }).role, "super_admin");
   assert.equal((await login("boss", "777777")).statusCode, 200);
   assert.equal((await call("GET", `/legacy-refresh/${session}`)).json().state, "done");

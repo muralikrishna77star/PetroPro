@@ -9,6 +9,7 @@ import { Combobox } from "@/components/ui/Combobox";
 import { PaymentQrPanel } from "@/components/PaymentQrPanel";
 import { printReferenceSlip } from "@/lib/printSlip";
 import { BillPrintActions } from "@/components/BillPrintActions";
+import { round2 } from "@/lib/upi";
 import { PaperStatus } from "@/components/PaperStatus";
 
 export default function CashierPage() {
@@ -20,7 +21,9 @@ export default function CashierPage() {
   const [extraQty, setExtraQty] = useState("");
   const [extraLines, setExtraLines] = useState<{ item_code: string; qty: number }[]>([]);
   const [paymentType, setPaymentType] = useState("cash");
-  const [upiConfirmed, setUpiConfirmed] = useState(false);
+  // The total the cashier confirmed as received by UPI: adding an item needs a new check.
+  const [upiConfirmedFor, setUpiConfirmedFor] = useState<number | null>(null);
+  const [printOnSettle, setPrintOnSettle] = useState(false);
   const [invoice, setInvoice] = useState<SettleResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [settling, setSettling] = useState(false);
@@ -62,10 +65,24 @@ export default function CashierPage() {
 
   function selectPaymentType(next: string) {
     setPaymentType(next);
-    setUpiConfirmed(false);
+    setUpiConfirmedFor(null);
   }
 
-  async function handleSettle() {
+  // Worked out as the server will bill it: the fuel, then each added item.
+  const rateOf = (code: string) => items.find((i) => i.code === code)?.price_retail ?? 0;
+  const selected = queue.find((tx) => tx.id === selectedId);
+  const fuelAmount = selected ? (selected.qty ? round2(selected.qty * rateOf(selected.item_code)) : (selected.amount ?? 0)) : 0;
+  const total = round2(extraLines.reduce((sum, l) => sum + round2(l.qty * rateOf(l.item_code)), fuelAmount));
+  const upiConfirmed = total > 0 && upiConfirmedFor === total;
+
+  function selectTransaction(tx: PendingTransaction) {
+    setSelectedId(tx.id);
+    // Items added for one customer mustn't carry over to the next one's bill.
+    if (tx.id !== selectedId) setExtraLines([]);
+    selectPaymentType(tx.payment_type ?? "cash");
+  }
+
+  async function handleSettle(print: boolean) {
     if (!session || selectedId === null) return;
     if (paymentType === "upi" && !upiConfirmed) return;
     setError(null);
@@ -77,9 +94,10 @@ export default function CashierPage() {
         extraLines: extraLines.length > 0 ? extraLines : undefined,
       });
       setInvoice(result);
+      setPrintOnSettle(print);
       setSelectedId(null);
       setExtraLines([]);
-      setUpiConfirmed(false);
+      setUpiConfirmedFor(null);
       refreshQueue();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Settlement failed");
@@ -103,10 +121,7 @@ export default function CashierPage() {
         {queue.map((tx) => (
           <li key={tx.id} className="flex items-stretch gap-2">
             <button
-              onClick={() => {
-                setSelectedId(tx.id);
-                setUpiConfirmed(false);
-              }}
+              onClick={() => selectTransaction(tx)}
               className={`flex-1 rounded-lg border px-4 py-3 text-left text-sm transition-colors ${
                 selectedId === tx.id
                   ? "border-primary bg-primary/10 "
@@ -116,6 +131,9 @@ export default function CashierPage() {
               <span className="font-medium">{tx.vehicle_no}</span> — {tx.item_code} —{" "}
               {tx.qty ? `${tx.qty} L` : `₹${tx.amount}`}
               {tx.odometer ? ` — odo ${tx.odometer}` : ""}
+              {tx.payment_type === "upi" && (
+                <span className="ml-2 rounded bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary">UPI at the pump</span>
+              )}
             </button>
             <button
               onClick={() => printPendingSlip(tx)}
@@ -179,21 +197,34 @@ export default function CashierPage() {
 
           {paymentType === "upi" && (
             <PaymentQrPanel
-              qrCode={tenant?.payment_qr_code ?? null}
+              tenant={tenant}
+              amount={total}
+              note={selected?.vehicle_no}
+              shownAtPump={selected?.payment_type === "upi" ? fuelAmount : 0}
               confirmed={upiConfirmed}
-              onConfirmChange={setUpiConfirmed}
+              onConfirmChange={(received) => setUpiConfirmedFor(received ? total : null)}
             />
           )}
 
           {error && <p className="mb-3 text-sm text-error">{error}</p>}
 
-          <button
-            onClick={handleSettle}
-            disabled={settling || (paymentType === "upi" && !upiConfirmed)}
-            className="w-full rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary/90 disabled:opacity-50"
-          >
-            {settling ? "Settling..." : "Accept payment & print bill"}
-          </button>
+          <p className="mb-3 text-sm font-medium">Total: ₹{total.toFixed(2)}</p>
+          <div className="flex gap-2">
+            <button
+              onClick={() => handleSettle(false)}
+              disabled={settling || (paymentType === "upi" && !upiConfirmed)}
+              className="flex-1 rounded-lg border border-primary px-4 py-2 text-sm font-medium text-primary transition-colors hover:bg-primary/10 disabled:opacity-50"
+            >
+              Accept payment
+            </button>
+            <button
+              onClick={() => handleSettle(true)}
+              disabled={settling || (paymentType === "upi" && !upiConfirmed)}
+              className="flex-1 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary/90 disabled:opacity-50"
+            >
+              {settling ? "Settling..." : "Accept payment & print bill"}
+            </button>
+          </div>
         </Card>
       )}
 
@@ -213,7 +244,7 @@ export default function CashierPage() {
           <p>Tax: ₹{invoice.bill.tax_total.toFixed(2)}</p>
           <p className="font-semibold">Grand total: ₹{invoice.bill.grand_total.toFixed(2)}</p>
           <p className="mt-2 italic">{invoice.amountInWords}</p>
-          <BillPrintActions key={invoice.bill.bill_no} billNo={invoice.bill.bill_no} token={session.token} justFinalized />
+          <BillPrintActions key={invoice.bill.bill_no} billNo={invoice.bill.bill_no} token={session.token} justFinalized autoPrint={printOnSettle} />
         </div>
       )}
       </div>

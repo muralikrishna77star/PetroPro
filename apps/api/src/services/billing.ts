@@ -1,4 +1,4 @@
-import { itemsRepo } from "../repositories/items.js";
+import { itemsRepo, type Item } from "../repositories/items.js";
 import { vehiclesRepo } from "../repositories/vehicles.js";
 import { pendingTransactionsRepo } from "../repositories/pendingTransactions.js";
 import { billsRepo, type Bill, type BillLine, type NewBillLine } from "../repositories/bills.js";
@@ -28,6 +28,9 @@ export interface SettleInput {
 export interface WalkInLineInput {
   item_code: string;
   qty: number;
+  /** Set for a sale made by rupees: the line bills exactly this, and the quantity is worked out
+   *  from it (`qty` is ignored). What a UPI QR code asked for and what's billed are then the same. */
+  amount?: number;
   /** Closing odometer reading (litres filled = qty). Paired with `odometerOpening` when the
    *  cashier records both readings for a single tank-fill; otherwise mileage falls back to the
    *  vehicle's last recorded reading (see mileageRepo.record). */
@@ -85,10 +88,24 @@ function stationTime(): string {
 function buildLine(itemCode: string, qty: number, orderLineId?: number): NewBillLine {
   const item = itemsRepo.get(itemCode);
   if (!item) throw new Error(`Unknown item code: ${itemCode}`);
-  const rate = item.price_retail;
-  const totals = lineTotal(qty, rate, item.tax_percent);
+  return lineFor(item, qty, orderLineId);
+}
+
+/** A line sold by rupees: bills exactly `amount`, for the litres it buys to 3 decimals. */
+function buildAmountLine(itemCode: string, amount: number): NewBillLine {
+  const item = itemsRepo.get(itemCode);
+  if (!item) throw new Error(`Unknown item code: ${itemCode}`);
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error(`Enter an amount above 0 for ${itemCode}`);
+  if (!(item.price_retail > 0)) throw new Error(`${itemCode} has no rate, so it can't be sold by amount`);
+  const qty = Math.round((amount / item.price_retail) * 1000) / 1000;
+  if (qty <= 0) throw new Error(`The amount is too small for ${itemCode}`);
+  return lineFor(item, qty, undefined, amount);
+}
+
+function lineFor(item: Item, qty: number, orderLineId?: number, exactAmount?: number): NewBillLine {
+  const totals = lineTotal(qty, item.price_retail, item.tax_percent, exactAmount);
   return {
-    item_code: itemCode,
+    item_code: item.code,
     qty,
     rate: totals.rate,
     rate_pretax: totals.ratePretax,
@@ -114,13 +131,13 @@ export function settlePendingTransaction(input: SettleInput): SettleResult {
   const item = itemsRepo.get(pending.item_code);
   if (!item) throw new Error(`Unknown item code: ${pending.item_code}`);
 
-  const rate = item.price_retail;
-  const qty = pending.qty ?? (pending.amount ? pending.amount / rate : 0);
-  if (!qty || qty <= 0) {
+  if (!((pending.qty ?? pending.amount ?? 0) > 0)) {
     throw new Error(`Pending transaction ${input.pendingId} has no usable quantity or amount`);
   }
 
-  const lines: NewBillLine[] = [buildLine(pending.item_code, qty)];
+  const fuelLine = pending.qty ? buildLine(pending.item_code, pending.qty) : buildAmountLine(pending.item_code, pending.amount as number);
+  const qty = fuelLine.qty;
+  const lines: NewBillLine[] = [fuelLine];
   for (const extra of input.extraLines ?? []) {
     lines.push(buildLine(extra.item_code, extra.qty));
   }
@@ -264,7 +281,11 @@ export function createWalkInBill(input: WalkInBillInput): BillResult {
 
   validateOrderFulfillment(input, customerCode);
 
-  const lines = input.lines.map((l) => buildLine(l.item_code, l.qty, l.orderLineId));
+  const lines = input.lines.map((l) => {
+    if (l.amount === undefined || l.amount === null) return buildLine(l.item_code, l.qty, l.orderLineId);
+    if (l.orderLineId !== undefined) throw new Error("A purchase order line is billed by quantity, not amount");
+    return buildAmountLine(l.item_code, l.amount);
+  });
   const grandTotal = lines.reduce((sum, l) => sum + l.amount, 0);
 
   if (input.paymentType === "credit") {

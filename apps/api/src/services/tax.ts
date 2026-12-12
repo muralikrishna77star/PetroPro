@@ -26,8 +26,10 @@ export function splitFromPretax(pretaxAmount: number, taxPercent: number): TaxSp
   return { pretax: round2(pretaxAmount), taxAmount: round2(taxAmount), inclusive: round2(inclusive) };
 }
 
-export function lineTotal(qty: number, rateInclusive: number, taxPercent: number) {
-  const amount = round2(qty * rateInclusive);
+/** `exactAmount` is for a sale made by rupees (₹500 of petrol): the line bills exactly that, and
+ *  `qty` is the rounded litres it bought. */
+export function lineTotal(qty: number, rateInclusive: number, taxPercent: number, exactAmount?: number) {
+  const amount = round2(exactAmount ?? qty * rateInclusive);
   const split = splitFromInclusive(amount, taxPercent);
   return {
     rate: round2(rateInclusive),

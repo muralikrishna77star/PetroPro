@@ -16,6 +16,7 @@ export interface QueuedEntry {
   amount?: number;
   odometer?: number;
   pump_code?: string;
+  payment_type?: "upi";
   queuedAt: string;
 }
 
@@ -30,7 +31,7 @@ export interface QueuedBill {
   /** The customer purchase order this bill draws on, if any. */
   fulfillOrderNo?: number;
   pumpCode?: string;
-  lines: { item_code: string; qty: number; odometer?: number; odometerOpening?: number; orderLineId?: number }[];
+  lines: { item_code: string; qty: number; amount?: number; odometer?: number; odometerOpening?: number; orderLineId?: number }[];
   queuedAt: string;
 }
 
@@ -107,6 +108,7 @@ export async function flushQueue(token: string): Promise<{ synced: number; remai
         amount: entry.amount,
         odometer: entry.odometer,
         pump_code: entry.pump_code,
+        payment_type: entry.payment_type,
         client_ref: entry.clientRef,
       });
       await removeQueuedEntry(entry.clientRef);

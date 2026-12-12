@@ -5,6 +5,8 @@
 export interface BillingDraftLine {
   item_code: string;
   qty: number;
+  /** The rupees typed for this line, when it was entered by amount. A UPI sale bills exactly this. */
+  amount?: number;
   /** Tank-fill mileage reading, captured together at billing time (see billing/page.tsx). */
   odometerOpening?: number;
   odometerClosing?: number;

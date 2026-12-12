@@ -13,6 +13,7 @@ import {
   type CommunicationSettings,
 } from "@/lib/api";
 import { useRequireSession } from "@/lib/useSession";
+import { readUpiId } from "@/lib/upi";
 import { Card } from "@/components/Card";
 import { Combobox } from "@/components/ui/Combobox";
 import { PumpSetup } from "@/components/PumpSetup";
@@ -59,7 +60,9 @@ function TenantSection({ token }: { token: string }) {
     tagline: "",
     gst_no: "",
     payment_qr_code: null,
+    upi_id: null,
   });
+  const [qrNote, setQrNote] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -71,8 +74,24 @@ function TenantSection({ token }: { token: string }) {
   function handleQrFile(file: File | undefined) {
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => setProfile((p) => ({ ...p, payment_qr_code: reader.result as string }));
+    reader.onload = () => {
+      const image = reader.result as string;
+      setProfile((p) => ({ ...p, payment_qr_code: image }));
+      void fillUpiId(image);
+    };
     reader.readAsDataURL(file);
+  }
+
+  /** Fills in the UPI ID from a payment QR code image, for the owner to check and save. */
+  async function fillUpiId(image: string) {
+    setQrNote(null);
+    const found = await readUpiId(image).catch(() => null);
+    if (found) setProfile((p) => ({ ...p, upi_id: found }));
+    setQrNote(
+      found
+        ? `Read ${found} from the QR code. Check it's your station's, then press Save.`
+        : "Couldn't read a UPI ID from this picture. Type it in: your bank or UPI app shows it as name@bank.",
+    );
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -129,23 +148,47 @@ function TenantSection({ token }: { token: string }) {
         />
 
         <div className="rounded-lg border border-border p-3 md:col-span-2">
-          <label className="mb-2 block text-sm font-medium">Payment QR Code</label>
+          <h2 className="mb-2 text-sm font-medium">UPI payments</h2>
           <p className="mb-3 text-xs text-fg-muted">
-            Upload an image of the outlet&apos;s existing UPI/payment QR code — it&apos;s shown as-is
-            on the attendant and billing/cashier screens when a customer pays by UPI. There&apos;s
-            no payment gateway behind this; the attendant/cashier confirms receipt manually.
+            With a UPI ID, the attendant, cashier and billing screens make a QR code for each sale with the amount already in
+            it. Upload your station&apos;s QR code to have the ID read from it, or type it in. Without an ID, the uploaded
+            QR code is shown and the customer types the amount. PetroPro can&apos;t see payments arrive: staff check your UPI
+            app or sound box, then confirm.
           </p>
+          <label htmlFor="upi-id" className="mb-1 block text-xs font-medium text-fg-muted">UPI ID</label>
+          <input
+            id="upi-id"
+            placeholder="name@bank"
+            autoComplete="off"
+            spellCheck={false}
+            className="mb-1 w-full max-w-sm rounded-lg border border-border px-3 py-2 font-mono text-sm bg-bg-elevated"
+            value={profile.upi_id ?? ""}
+            onChange={(e) => setProfile({ ...profile, upi_id: e.target.value })}
+          />
+          {qrNote && <p role="status" className="mb-1 text-xs text-fg-muted">{qrNote}</p>}
+          <p className="mb-3 text-xs text-fg-muted">Customers&apos; money goes to this ID. Try it with a ₹1 payment before using it.</p>
+          <label htmlFor="payment-qr" className="mb-1 block text-xs font-medium text-fg-muted">Payment QR code picture</label>
           {profile.payment_qr_code && (
             // eslint-disable-next-line @next/next/no-img-element -- a stored data: URL, not an optimizable remote image
             <img src={profile.payment_qr_code} alt="Payment QR code" className="mb-3 h-32 w-32 rounded-lg object-contain" />
           )}
           <div className="flex items-center gap-2">
             <input
+              id="payment-qr"
               type="file"
               accept="image/*"
               onChange={(e) => handleQrFile(e.target.files?.[0])}
               className="text-sm"
             />
+            {profile.payment_qr_code && (
+              <button
+                type="button"
+                onClick={() => fillUpiId(profile.payment_qr_code!)}
+                className="text-sm text-primary underline"
+              >
+                Read UPI ID from it
+              </button>
+            )}
             {profile.payment_qr_code && (
               <button
                 type="button"

@@ -423,6 +423,10 @@ export function applySchema(db: DatabaseSync): void {
   ensureColumn(db, "pending_transactions", "client_ref", "TEXT");
   ensureColumn(db, "pending_transactions", "pump_code", "TEXT REFERENCES pumps(code)");
   ensureColumn(db, "tenants", "payment_qr_code", "TEXT");
+  // The UPI ID payment QR codes are generated for, with each sale's amount in them.
+  ensureColumn(db, "tenants", "upi_id", "TEXT");
+  // 'upi' when the attendant showed the customer a UPI QR code for `amount` at the pump.
+  ensureColumn(db, "pending_transactions", "payment_type", "TEXT");
   ensureColumn(db, "users", "active", "INTEGER NOT NULL DEFAULT 1");
   ensureColumn(db, "customers", "email", "TEXT");
   ensureColumn(db, "customers", "password_hash", "TEXT");
@@ -522,6 +526,9 @@ export function applySchema(db: DatabaseSync): void {
   // A cashier account limited to the Billing screen, for tablets and phones. Enforced per request
   // in plugins/auth.ts, so turning it on takes effect at once.
   ensureColumn(db, "users", "billing_only", "INTEGER NOT NULL DEFAULT 0");
+  // A cashier's or pump attendant's password, encrypted, so the owner can look it up
+  // (services/passwordVault.ts). Always null for other roles: repositories/users.ts sees to it.
+  ensureColumn(db, "users", "password_enc", "TEXT");
   ensureColumn(db, "print_terminals", "last_seen", "TEXT");
   db.exec(`
     CREATE TABLE IF NOT EXISTS print_station_tests (
