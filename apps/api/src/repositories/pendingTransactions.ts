@@ -13,6 +13,9 @@ export interface PendingTransaction {
   created_at: string;
   client_ref: string | null;
   pump_code: string | null;
+  /** 'upi' when the attendant showed the customer a UPI QR code for `amount`. Only a hint for the
+   *  cashier, who checks the money arrived and picks the bill's real payment type. */
+  payment_type: "upi" | null;
 }
 
 export interface PendingTransactionInput {
@@ -23,6 +26,7 @@ export interface PendingTransactionInput {
   odometer?: number | null;
   attendant_id: string;
   pump_code?: string | null;
+  payment_type?: "upi" | null;
   /** Client-generated UUID for offline-queue dedup — see routes/pendingTransactions.ts. Retrying
    *  a submission with the same client_ref after a dropped connection returns the original row
    *  instead of creating a duplicate. */
@@ -51,8 +55,8 @@ export const pendingTransactionsRepo = {
   create(input: PendingTransactionInput): PendingTransaction {
     const result = db
       .prepare(
-        `INSERT INTO pending_transactions (vehicle_no, item_code, qty, amount, odometer, attendant_id, client_ref, pump_code)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO pending_transactions (vehicle_no, item_code, qty, amount, odometer, attendant_id, client_ref, pump_code, payment_type)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.vehicle_no,
@@ -63,6 +67,7 @@ export const pendingTransactionsRepo = {
         input.attendant_id,
         input.client_ref ?? null,
         input.pump_code ?? null,
+        input.payment_type ?? null,
       );
     return pendingTransactionsRepo.get(Number(result.lastInsertRowid)) as PendingTransaction;
   },

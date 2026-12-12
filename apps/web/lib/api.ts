@@ -485,12 +485,18 @@ export const api = {
   reactivateUser: (token: string, userId: string) =>
     request<AppUser>(`/users/${userId}/reactivate`, { method: "POST", token, body: {} }),
 
-  resetUserPassword: (token: string, userId: string) =>
-    request<{ user_id: string; temporaryPassword: string }>(`/users/${userId}/reset-password`, {
+  /** Sets `password`, or makes one up when it's left out, and signs the user out everywhere. */
+  resetUserPassword: (token: string, userId: string, password?: string) =>
+    request<{ user_id: string; temporaryPassword: string; signedOut: number }>(`/users/${encodeURIComponent(userId)}/reset-password`, {
       method: "POST",
       token,
-      body: {},
+      body: password ? { password } : {},
     }),
+
+  /** A cashier's or pump attendant's password, for the owner and Super Admin. Null when it was set
+   *  before passwords were kept: resetting or changing it makes it viewable. */
+  getUserPassword: (token: string, userId: string) =>
+    request<{ user_id: string; password: string | null }>(`/users/${encodeURIComponent(userId)}/password`, { token }),
 
   listPendingTransactions: (token: string) =>
     request<PendingTransaction[]>("/pending-transactions", { token }),
@@ -505,6 +511,7 @@ export const api = {
       odometer?: number;
       client_ref?: string;
       pump_code?: string;
+      payment_type?: "upi";
     },
   ) => request<PendingTransaction>("/pending-transactions", { method: "POST", token, body }),
 
@@ -526,6 +533,8 @@ export const api = {
       lines: {
         item_code: string;
         qty: number;
+        /** A sale made by rupees: billed at exactly this, with the quantity worked out from it. */
+        amount?: number;
         odometer?: number;
         odometerOpening?: number;
         orderLineId?: number;

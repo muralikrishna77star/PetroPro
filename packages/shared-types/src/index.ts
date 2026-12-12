@@ -334,6 +334,8 @@ export interface PendingTransaction {
   created_at: string;
   client_ref: string | null;
   pump_code: string | null;
+  /** 'upi' when the attendant showed the customer a UPI QR code for `amount` at the pump. */
+  payment_type: "upi" | null;
 }
 
 export interface BillLine {
@@ -815,8 +817,10 @@ export interface Tenant {
   tagline: string | null;
   gst_no: string | null;
   /** Data URL of the outlet's existing UPI/payment QR code, configured in Settings — shown as-is
-   *  for "upi" payments; no gateway integration, receipt is confirmed manually. */
+   *  for "upi" payments when there's no `upi_id`; no gateway integration, receipt is confirmed manually. */
   payment_qr_code: string | null;
+  /** The outlet's UPI ID (name@bank). When set, a QR code with the amount in it is made per sale. */
+  upi_id: string | null;
 }
 
 export type SettingKey =

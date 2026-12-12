@@ -7,6 +7,8 @@ export interface User {
   user_id: string;
   name: string;
   password_hash: string;
+  /** The password itself, encrypted, for the owner to look up. Only for PASSWORD_VIEWABLE_ROLES. */
+  password_enc: string | null;
   role: Role;
   active: number;
   created_at: string;
@@ -16,13 +18,18 @@ export interface User {
   billing_only: number;
 }
 
-/** Never carries the password hash or the Google id itself, only whether one is linked. */
-export type PublicUser = Omit<User, "password_hash" | "google_sub"> & { google_linked: number };
+/** Never carries the password hash, its encrypted copy or the Google id itself, only whether one is linked. */
+export type PublicUser = Omit<User, "password_hash" | "password_enc" | "google_sub"> & { google_linked: number };
 
 function toPublic(user: User): PublicUser {
-  const { password_hash: _hash, google_sub: googleSub, ...rest } = user;
+  const { password_hash: _hash, password_enc: _enc, google_sub: googleSub, ...rest } = user;
   return { ...rest, google_linked: googleSub ? 1 : 0 };
 }
+
+/** Whose password the Owner and Super Admin can look up: cashiers and pump staff, never an Owner or
+ *  Super Admin. Every write below keeps `password_enc` null for the other roles. */
+export const PASSWORD_VIEWABLE_ROLES: readonly Role[] = ["operator", "field_operator"];
+const VIEWABLE_SQL = PASSWORD_VIEWABLE_ROLES.map((r) => `'${r}'`).join(", ");
 
 export const usersRepo = {
   list(): PublicUser[] {
@@ -64,11 +71,28 @@ export const usersRepo = {
     return db.prepare("UPDATE users SET google_sub = NULL WHERE user_id = ? AND google_sub IS NOT NULL").run(userId).changes === 1;
   },
 
-  create(input: { user_id: string; name: string; password_hash: string; role: Role; email?: string | null; billing_only?: boolean }): PublicUser {
+  /** `password_enc` is the encrypted copy the owner can look up; it's dropped for a role that isn't viewable. */
+  create(input: {
+    user_id: string;
+    name: string;
+    password_hash: string;
+    password_enc?: string | null;
+    role: Role;
+    email?: string | null;
+    billing_only?: boolean;
+  }): PublicUser {
     const billingOnly = input.billing_only && input.role === "operator" ? 1 : 0;
     db.prepare(
-      "INSERT INTO users (user_id, name, password_hash, role, email, billing_only) VALUES (?, ?, ?, ?, ?, ?)",
-    ).run(input.user_id, input.name, input.password_hash, input.role, input.email ?? null, billingOnly);
+      "INSERT INTO users (user_id, name, password_hash, password_enc, role, email, billing_only) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).run(
+      input.user_id,
+      input.name,
+      input.password_hash,
+      PASSWORD_VIEWABLE_ROLES.includes(input.role) ? (input.password_enc ?? null) : null,
+      input.role,
+      input.email ?? null,
+      billingOnly,
+    );
     return {
       user_id: input.user_id,
       name: input.name,
@@ -86,12 +110,13 @@ export const usersRepo = {
   // Changing the email drops any Google link: the link was granted for the old address, so
   // whoever now holds that Google account must not keep access.
   // `billing_only` is omittable like `email`, and only an operator can keep it: changing the role
-  // away from operator clears it, so a promoted user isn't left limited to Billing.
+  // away from operator clears it, so a promoted user isn't left limited to Billing. Promotion to
+  // Owner or Super Admin also clears `password_enc`: theirs can't be looked up.
   update(userId: string, input: { name: string; role: Role; email?: string | null; billing_only?: boolean }): PublicUser | undefined {
     const keep = input.billing_only === undefined ? null : input.billing_only ? 1 : 0;
     db.prepare(
-      "UPDATE users SET billing_only = CASE WHEN ? <> 'operator' THEN 0 WHEN ? IS NULL THEN billing_only ELSE ? END WHERE user_id = ?",
-    ).run(input.role, keep, keep, userId);
+      `UPDATE users SET billing_only = CASE WHEN ? <> 'operator' THEN 0 WHEN ? IS NULL THEN billing_only ELSE ? END, password_enc = CASE WHEN ? IN (${VIEWABLE_SQL}) THEN password_enc END WHERE user_id = ?`,
+    ).run(input.role, keep, keep, input.role, userId);
     if (input.email !== undefined) {
       db.prepare(
         "UPDATE users SET name = ?, role = ?, google_sub = CASE WHEN email IS ? THEN google_sub END, email = ? WHERE user_id = ?",
@@ -109,7 +134,11 @@ export const usersRepo = {
     return updated && toPublic(updated);
   },
 
-  setPasswordHash(userId: string, passwordHash: string): void {
-    db.prepare("UPDATE users SET password_hash = ? WHERE user_id = ?").run(passwordHash, userId);
+  /** `passwordEnc` is the encrypted copy the owner can look up. It's kept only for a viewable role, and
+   *  leaving it out clears any old copy, so a stale password is never shown. */
+  setPasswordHash(userId: string, passwordHash: string, passwordEnc: string | null = null): void {
+    db.prepare(
+      `UPDATE users SET password_hash = ?, password_enc = CASE WHEN role IN (${VIEWABLE_SQL}) THEN ? END WHERE user_id = ?`,
+    ).run(passwordHash, passwordEnc, userId);
   },
 };

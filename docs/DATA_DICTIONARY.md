@@ -82,6 +82,10 @@ column from earlier imports; nothing reads or writes them.
 `LEVEL`/`member` maps to roles: **1 = admin/manager**, **2 = cashier** (restricted — legacy hides many
 admin menu bars with `skip for member=2`). Attendant is a new role introduced by the PWA.
 
+`users.password_enc` (PetroPro only) is a cashier's or pump attendant's password, encrypted with a key from `JWT_SECRET`, so the
+Owner and Super Admin can look it up in Users. It is never kept for an `owner` or `super_admin`, and each look is audited as
+`view_user_password`.
+
 ### CASHIER (`CASHIER.DBF`) → `cashiers`
 | CNAME C15 | CPASS C7 | CINIT C3 (initials, printed on bills) | DOJ D |
 

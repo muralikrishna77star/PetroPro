@@ -12,6 +12,7 @@ import { businessToday } from "../repositories/businessDate.js";
 import { billNumbersRepo, finYearOf } from "../repositories/billNumbers.js";
 import { auditLogsRepo } from "../repositories/auditLogs.js";
 import { hashPassword } from "./auth.js";
+import { staffPasswordVault } from "./passwordVault.js";
 import { createBackup } from "./backup.js";
 import { analyze, parseLegacyFilename, type LegacyFilePeriod } from "./legacyImport.js";
 
@@ -402,7 +403,7 @@ function refreshUsers(dir: string, runnerId: string, report: RefreshReport): voi
     if (!existing) {
       // A blank Petbill password gets an unguessable one; a Super Admin or Owner resets it on Users.
       const hash = hashPassword(pwd || crypto.randomUUID());
-      usersRepo.create({ user_id: userId, name, password_hash: hash, role: "operator" });
+      usersRepo.create({ user_id: userId, name, password_hash: hash, password_enc: pwd ? staffPasswordVault.encrypt(pwd) : null, role: "operator" });
       report.users.push({ user_id: userId, name, action: "added", role: "operator", password: pwd ? "legacy" : "temporary" });
       continue;
     }
@@ -418,7 +419,7 @@ function refreshUsers(dir: string, runnerId: string, report: RefreshReport): voi
       role,
       userId,
     );
-    if (pwd) usersRepo.setPasswordHash(userId, hashPassword(pwd));
+    if (pwd) usersRepo.setPasswordHash(userId, hashPassword(pwd), staffPasswordVault.encrypt(pwd));
     report.users.push({ user_id: userId, name, action: "updated", role, password: pwd ? "legacy" : "unchanged" });
   }
 }

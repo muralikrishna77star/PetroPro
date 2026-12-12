@@ -6,11 +6,23 @@ import { api, ApiError, downloadAuthed, type Customer, type LedgerEntry, type Re
 import { useRequireSession } from "@/lib/useSession";
 import { Card } from "@/components/Card";
 
+/** Customers whose code or name contains the search, in any case. An exact code comes first. */
+function searchCustomers(customers: Customer[], search: string): Customer[] {
+  const wanted = search.trim().toLowerCase();
+  if (!wanted) return customers;
+  const found = customers.filter((c) => c.code.toLowerCase().includes(wanted) || c.name.toLowerCase().includes(wanted));
+  const exact = found.filter((c) => c.code.toLowerCase() === wanted);
+  return exact.length ? [...exact, ...found.filter((c) => !exact.includes(c))] : found;
+}
+
 export default function CustomersPage() {
   const session = useRequireSession(["super_admin", "owner", "operator"]);
   const canViewLedger = session?.role === "super_admin" || session?.role === "owner";
 
   const [customers, setCustomers] = useState<Customer[]>([]);
+  // What's typed, and what the list was last searched for (Search button or Enter).
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
   const [reportStyleError, setReportStyleError] = useState<string | null>(null);
   const [reportStyleBusy, setReportStyleBusy] = useState(false);
   const [selected, setSelected] = useState<Customer | null>(null);
@@ -63,6 +75,11 @@ export default function CustomersPage() {
     refreshCustomers(session.token);
   }, [session]);
 
+  function clearSearch() {
+    setSearchInput("");
+    setSearch("");
+  }
+
   async function selectCustomer(customer: Customer) {
     if (!session) return;
     setSelected(customer);
@@ -112,6 +129,7 @@ export default function CustomersPage() {
       setNewCreditLimit("");
       setNewPhone("");
       setNewCategory("credit");
+      clearSearch(); // so the new customer is in the list
       refreshCustomers(session.token);
     } catch (err) {
       setCreateError(err instanceof ApiError ? err.message : "Could not create customer");
@@ -282,6 +300,7 @@ export default function CustomersPage() {
   }
 
   if (!session) return null;
+  const visibleCustomers = searchCustomers(customers, search);
 
   return (
     <div className="flex flex-1 flex-col">
@@ -335,8 +354,38 @@ export default function CustomersPage() {
             </form>
           )}
 
+          <form
+            role="search"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setSearch(searchInput.trim());
+            }}
+            className="mb-3 flex gap-2"
+          >
+            <input
+              type="text"
+              aria-label="Search customers by code or name"
+              placeholder="Customer code or name"
+              autoComplete="off"
+              className="min-w-0 flex-1 rounded-lg border border-border px-3 py-1.5 text-sm bg-bg-elevated"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+            />
+            <button className="rounded-lg bg-primary px-3 py-1.5 text-sm text-white">Search</button>
+            {(search || searchInput) && (
+              <button type="button" onClick={clearSearch} className="rounded-lg border border-border px-3 py-1.5 text-sm">
+                Clear
+              </button>
+            )}
+          </form>
+          {search && (
+            <p role="status" className="mb-2 text-xs text-fg-muted">
+              {visibleCustomers.length} of {customers.length} customers match “{search}”
+            </p>
+          )}
+
           <ul className="flex flex-col gap-1">
-            {customers.map((c) => (
+            {visibleCustomers.map((c) => (
               <li key={c.code}>
                 <button
                   onClick={() => selectCustomer(c)}

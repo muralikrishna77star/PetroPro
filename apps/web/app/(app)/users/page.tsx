@@ -5,9 +5,19 @@ import { api, ApiError, type AppUser } from "@/lib/api";
 import type { Role } from "@/lib/auth";
 import { useRequireSession } from "@/lib/useSession";
 import { Card } from "@/components/Card";
+import { UserDetailsDialog } from "@/components/UserDetailsDialog";
 
 const ROLES: Role[] = ["super_admin", "owner", "operator", "field_operator"];
 const BILLING_ONLY_HINT = "For tablet and mobile cashiers: after signing in they see only the Billing screen.";
+
+/** Cashiers' and pump staff's passwords can be looked up; an Owner's or Super Admin's can't. The API enforces it. */
+const canLookUp = (user: AppUser) => user.role === "operator" || user.role === "field_operator";
+
+/** A password on screen, as looked up or just set. `done` confirms a reset or change on this visit. */
+interface PasswordView {
+  password: string | null;
+  done?: string;
+}
 
 export default function UsersPage() {
   const session = useRequireSession(["super_admin", "owner"]);
@@ -24,6 +34,9 @@ export default function UsersPage() {
   const [editRole, setEditRole] = useState<Role>("operator");
   const [editEmail, setEditEmail] = useState("");
   const [editBillingOnly, setEditBillingOnly] = useState(false);
+  const [passwords, setPasswords] = useState<Record<string, PasswordView>>({});
+  const [passwordBusy, setPasswordBusy] = useState<string | null>(null);
+  const [details, setDetails] = useState<{ userId: string; changing: boolean } | null>(null);
 
   function refresh(token: string) {
     api.listUsers(token).then(setUsers).catch(() => undefined);
@@ -54,7 +67,11 @@ export default function UsersPage() {
       setBillingOnly(false);
       refresh(session.token);
       if (created.temporaryPassword) {
-        setNotice(`Created ${created.user_id} — temporary password: ${created.temporaryPassword} (shown once)`);
+        setNotice(
+          `Created ${created.user_id}. Password: ${created.temporaryPassword} (${
+            canLookUp(created) ? "you can see it again under Password" : "shown once"
+          })`,
+        );
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not create user");
@@ -115,20 +132,108 @@ export default function UsersPage() {
     }
   }
 
+  /** Sets the typed password, or a made-up one, and shows it in the user's row. Returns an error or null. */
+  async function setPassword(user: AppUser, typed?: string): Promise<string | null> {
+    if (!session) return "You're signed out";
+    setPasswordBusy(user.user_id);
+    try {
+      const result = await api.resetUserPassword(session.token, user.user_id, typed);
+      setPasswords((all) => ({
+        ...all,
+        [user.user_id]: {
+          password: result.temporaryPassword,
+          done: `✓ Password ${typed ? "change" : "reset"} done.${result.signedOut ? " Signed out everywhere." : ""}`,
+        },
+      }));
+      return null;
+    } catch (err) {
+      return err instanceof ApiError ? err.message : "Couldn't reach PetroPro, so the password may not have changed. Try again.";
+    } finally {
+      setPasswordBusy(null);
+    }
+  }
+
   async function resetPassword(user: AppUser) {
     if (!session) return;
+    const who = user.user_id === session.userId ? "You" : "They";
+    if (!window.confirm(`Reset the password for ${user.user_id} (${user.name})? ${who} will be signed out and need the new password.`)) return;
     setError(null);
     setNotice(null);
+    const problem = await setPassword(user);
+    if (problem) setError(`${user.user_id}: ${problem}`);
+  }
+
+  function hidePassword(userId: string) {
+    // Forgotten on Hide, so the next Show asks the server again and can't show an old password.
+    setPasswords((all) => Object.fromEntries(Object.entries(all).filter(([id]) => id !== userId)));
+  }
+
+  async function showPassword(user: AppUser) {
+    if (!session) return;
+    setError(null);
+    setPasswordBusy(user.user_id);
     try {
-      const result = await api.resetUserPassword(session.token, user.user_id);
-      setNotice(`New temporary password for ${result.user_id}: ${result.temporaryPassword} (shown once)`);
+      const { password } = await api.getUserPassword(session.token, user.user_id);
+      setPasswords((all) => ({ ...all, [user.user_id]: { password } }));
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not reset password");
+      setError(err instanceof ApiError ? err.message : "Could not look up the password");
+    } finally {
+      setPasswordBusy(null);
     }
+  }
+
+  function openDetails(user: AppUser, changing: boolean) {
+    setError(null);
+    setDetails({ userId: user.user_id, changing });
+    if (!changing && canLookUp(user) && !passwords[user.user_id]) void showPassword(user);
+  }
+
+  function passwordCell(user: AppUser) {
+    const view = passwords[user.user_id];
+    const busy = passwordBusy === user.user_id;
+    return (
+      <div className="flex flex-col gap-0.5">
+        <div className="flex flex-wrap items-center gap-2">
+          {!view ? (
+            <span className="font-mono">••••••••</span>
+          ) : view.password ? (
+            <span className="select-all font-mono">{view.password}</span>
+          ) : (
+            <span className="text-xs text-fg-muted">Set before passwords were kept. Reset or change it to see it.</span>
+          )}
+          {(view || canLookUp(user)) && (
+            <button
+              type="button"
+              onClick={() => (view ? hidePassword(user.user_id) : showPassword(user))}
+              disabled={busy}
+              className="text-fg-muted underline disabled:opacity-50"
+            >
+              {busy ? "..." : view ? "Hide" : "Show"}
+            </button>
+          )}
+          {view?.password && (
+            <button
+              type="button"
+              onClick={() => navigator.clipboard?.writeText(view.password ?? "")}
+              className="text-fg-muted underline"
+            >
+              Copy
+            </button>
+          )}
+        </div>
+        {view?.done && (
+          <span role="status" className="text-xs text-success">
+            {view.done}
+            {!canLookUp(user) && " Note it now: it can't be shown again."}
+          </span>
+        )}
+      </div>
+    );
   }
 
   if (!session) return null;
   // Owners manage staff but not Super Admin accounts or the Super Admin role (the API enforces it).
+  const detailsUser = users.find((u) => u.user_id === details?.userId);
   const assignableRoles = session.role === "super_admin" ? ROLES : ROLES.filter((r) => r !== "super_admin");
 
   return (
@@ -181,7 +286,7 @@ export default function UsersPage() {
 
         {error && <p className="text-sm text-error">{error}</p>}
         {notice && (
-          <p className="rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm text-success   ">
+          <p role="status" className="rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-sm text-success   ">
             {notice}
           </p>
         )}
@@ -194,6 +299,7 @@ export default function UsersPage() {
                 <th className="py-2 pr-4">Name</th>
                 <th className="py-2 pr-4">Email</th>
                 <th className="py-2 pr-4">Role</th>
+                <th className="py-2 pr-4">Password</th>
                 <th className="py-2 pr-4">Status</th>
                 <th className="py-2 pr-4">Created</th>
                 <th className="py-2 pr-4"></th>
@@ -240,6 +346,7 @@ export default function UsersPage() {
                           </label>
                         )}
                       </td>
+                      <td className="py-2 pr-4">{passwordCell(u)}</td>
                       <td className="py-2 pr-4">{u.active ? "Active" : "Inactive"}</td>
                       <td className="py-2 pr-4">{u.created_at}</td>
                       <td className="flex gap-2 py-2 pr-4">
@@ -262,6 +369,7 @@ export default function UsersPage() {
                         {u.role}
                         {u.billing_only ? <span className="ml-2 text-xs text-warning">Billing only</span> : null}
                       </td>
+                      <td className="py-2 pr-4">{passwordCell(u)}</td>
                       <td className="py-2 pr-4">
                         <span className={u.active ? "text-success" : "text-error"}>
                           {u.active ? "Active" : "Inactive"}
@@ -273,10 +381,20 @@ export default function UsersPage() {
                           <span className="text-xs text-fg-muted">Managed by a Super Admin</span>
                         ) : (
                         <div className="flex flex-wrap gap-2">
+                          <button onClick={() => openDetails(u, false)} className="text-primary underline">
+                            View
+                          </button>
                           <button onClick={() => startEdit(u)} className="text-fg-muted underline">
                             Edit
                           </button>
-                          <button onClick={() => resetPassword(u)} className="text-fg-muted underline">
+                          <button onClick={() => openDetails(u, true)} className="text-fg-muted underline">
+                            Change password
+                          </button>
+                          <button
+                            onClick={() => resetPassword(u)}
+                            disabled={passwordBusy === u.user_id}
+                            className="text-fg-muted underline disabled:opacity-50"
+                          >
                             Reset password
                           </button>
                           {u.google_linked ? (
@@ -301,7 +419,7 @@ export default function UsersPage() {
               ))}
               {users.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-4 text-center text-fg-muted">
+                  <td colSpan={8} className="py-4 text-center text-fg-muted">
                     No users yet.
                   </td>
                 </tr>
@@ -309,6 +427,18 @@ export default function UsersPage() {
             </tbody>
           </table>
         </Card>
+
+        {details && detailsUser && (
+          <UserDetailsDialog
+            key={detailsUser.user_id}
+            user={detailsUser}
+            isSelf={detailsUser.user_id === session.userId}
+            password={passwordCell(detailsUser)}
+            changing={details.changing}
+            onChangePassword={(password) => setPassword(detailsUser, password)}
+            onClose={() => setDetails(null)}
+          />
+        )}
       </div>
     </div>
   );

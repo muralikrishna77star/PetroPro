@@ -40,7 +40,7 @@ export function applySuperAdminRecovery(setting: string): RecoveryResult {
         result.alreadySuperAdmin.push(user.user_id);
         continue;
       }
-      db.prepare("UPDATE users SET role = 'super_admin', active = 1, billing_only = 0 WHERE user_id = ?").run(user.user_id);
+      db.prepare("UPDATE users SET role = 'super_admin', active = 1, billing_only = 0, password_enc = NULL WHERE user_id = ?").run(user.user_id);
       auditLogsRepo.record({
         user_id: null,
         action: "super_admin_recovery",
