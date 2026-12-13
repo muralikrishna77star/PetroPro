@@ -1,21 +1,31 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, type Group, type Item, type ItemInput } from "@/lib/api";
+import { nextItemCode } from "@/lib/itemCode";
 import { useRequireSession } from "@/lib/useSession";
 import { Card } from "@/components/Card";
 import { Combobox } from "@/components/ui/Combobox";
 
 export default function CatalogPage() {
   const session = useRequireSession(["super_admin", "owner"]);
+  const token = session?.token;
+  // Shared by both sections, so a group just added can be picked for an item straight away.
+  const [groups, setGroups] = useState<Group[]>([]);
+
+  const refreshGroups = useCallback(() => {
+    if (token) api.listGroups(token).then(setGroups).catch(() => undefined);
+  }, [token]);
+
+  useEffect(refreshGroups, [refreshGroups]);
 
   return (
     <div className="flex flex-1 flex-col">
       <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-10 px-4 py-8">
         {session && (
           <>
-            <GroupsSection token={session.token} />
-            <ItemsSection token={session.token} />
+            <GroupsSection token={session.token} groups={groups} refresh={refreshGroups} />
+            <ItemsSection token={session.token} groups={groups} />
           </>
         )}
       </div>
@@ -23,19 +33,12 @@ export default function CatalogPage() {
   );
 }
 
-function GroupsSection({ token }: { token: string }) {
-  const [groups, setGroups] = useState<Group[]>([]);
+function GroupsSection({ token, groups, refresh }: { token: string; groups: Group[]; refresh: () => void }) {
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [editingCode, setEditingCode] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
   const [error, setError] = useState<string | null>(null);
-
-  function refresh() {
-    api.listGroups(token).then(setGroups).catch(() => undefined);
-  }
-
-  useEffect(refresh, [token]);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -140,10 +143,11 @@ const emptyItemForm: ItemInput = {
 const HSN_CODE_PATTERN = /^\d{4}$|^\d{6}$|^\d{8}$/;
 const HSN_ERROR = "HSN code must be 4, 6, or 8 digits";
 
-function ItemsSection({ token }: { token: string }) {
+function ItemsSection({ token, groups }: { token: string; groups: Group[] }) {
   const [items, setItems] = useState<Item[]>([]);
-  const [groups, setGroups] = useState<Group[]>([]);
   const [form, setForm] = useState<ItemInput>(emptyItemForm);
+  /** A new item's code typed over the generated one; null = use the generated code. */
+  const [typedCode, setTypedCode] = useState<string | null>(null);
   const [editingCode, setEditingCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -154,9 +158,17 @@ function ItemsSection({ token }: { token: string }) {
 
   useEffect(() => {
     refresh();
-    api.listGroups(token).then(setGroups).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+
+  const groupText = (form.group_code ?? "").trim().toLowerCase();
+  const isPickedGroup = (g: Group) => g.code.toLowerCase() === groupText;
+  const pickedGroup = groups.find(isPickedGroup);
+  const newCode = typedCode ?? (pickedGroup ? nextItemCode(items, pickedGroup.code) : "");
+  // An exact group code goes first, so typing "D" and Enter picks group D, not A (DIESEL).
+  const groupOptions = [...groups]
+    .sort((a, b) => Number(isPickedGroup(b)) - Number(isPickedGroup(a)))
+    .map((g) => ({ value: g.code, label: `${g.code} — ${g.name}` }));
 
   function startEdit(item: Item) {
     setEditingCode(item.code);
@@ -175,6 +187,7 @@ function ItemsSection({ token }: { token: string }) {
 
   function startCreate() {
     setEditingCode(null);
+    setTypedCode(null);
     setForm(emptyItemForm);
   }
 
@@ -186,11 +199,16 @@ function ItemsSection({ token }: { token: string }) {
       setError(HSN_ERROR);
       return;
     }
+    if (!editingCode && !pickedGroup) {
+      setError("Pick a group from the list first — the item code is made from it");
+      return;
+    }
     setSaving(true);
     try {
       const body: ItemInput = {
         ...form,
-        group_code: form.group_code || null,
+        code: editingCode ?? newCode.trim(),
+        group_code: pickedGroup?.code ?? (form.group_code || null),
         price_wholesale: Number(form.price_wholesale) || 0,
         price_retail: Number(form.price_retail) || 0,
         purchase_value: Number(form.purchase_value) || 0,
@@ -206,6 +224,7 @@ function ItemsSection({ token }: { token: string }) {
       refresh();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save item");
+      refresh(); // if someone else just took this code, the next one is offered
     } finally {
       setSaving(false);
     }
@@ -217,12 +236,26 @@ function ItemsSection({ token }: { token: string }) {
 
       <form onSubmit={handleSubmit} className="mb-6 flex flex-col gap-3">
         <div className="flex gap-2">
+          <Combobox
+            options={groupOptions}
+            value={form.group_code ?? ""}
+            onChange={(value) => {
+              setForm({ ...form, group_code: value });
+              setTypedCode(null);
+            }}
+            placeholder={editingCode ? "No group" : "Group"}
+            aria-label="Group"
+            className="w-40"
+            required={!editingCode}
+          />
           <input
             placeholder="Code"
+            aria-label="Item code"
+            title="Made from the group: its code and the next number. Type over it to use another code."
             className="w-24 rounded-lg border border-border px-3 py-2 text-sm disabled:opacity-60  bg-bg-elevated"
-            value={form.code}
-            onChange={(e) => setForm({ ...form, code: e.target.value })}
-            disabled={!!editingCode}
+            value={editingCode ?? newCode}
+            onChange={(e) => setTypedCode(e.target.value)}
+            disabled={!!editingCode || !pickedGroup}
             required
           />
           <input
@@ -231,13 +264,6 @@ function ItemsSection({ token }: { token: string }) {
             value={form.name}
             onChange={(e) => setForm({ ...form, name: e.target.value })}
             required
-          />
-          <Combobox
-            options={groups.map((g) => ({ value: g.code, label: g.name }))}
-            value={form.group_code ?? ""}
-            onChange={(value) => setForm({ ...form, group_code: value })}
-            placeholder="No group"
-            className="w-40"
           />
         </div>
 

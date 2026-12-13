@@ -96,6 +96,7 @@ export function Combobox({ options, value, onChange, className, id, ref, normali
         value={value}
         onChange={(e) => {
           onChange(e.target.value);
+          setHighlighted(0); // Enter takes the best match for what was typed, not a row hovered earlier
           setOpen(true);
         }}
         onFocus={() => setOpen(true)}
@@ -124,7 +125,8 @@ export function Combobox({ options, value, onChange, className, id, ref, normali
                 e.preventDefault();
                 selectOption(option);
               }}
-              onMouseEnter={() => setHighlighted(i)}
+              // Move, not enter: "enter" also fires when the list redraws under a still pointer.
+              onMouseMove={() => setHighlighted(i)}
               className={cn(
                 "cursor-pointer whitespace-nowrap px-3 py-1.5",
                 i === activeIndex ? "bg-primary text-white" : "text-fg hover:bg-card-hover",
